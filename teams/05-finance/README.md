@@ -7,6 +7,7 @@
 | 3. 장부 양식 | [ledger/README.md](ledger/README.md) + `ledger/*.csv` | **v0.2** — 원화·달러, 자동/수동 분리(D-029), 환전·세금 충당금 장부 추가 |
 | 4. 월간 결산 보고서 양식 | [MONTHLY_REPORT_TEMPLATE.md](MONTHLY_REPORT_TEMPLATE.md) | **v0.2** — 시장별·자동/수동·D-028 한도 반영 |
 | 5. 운영 비용 예산 | [OPEX_BUDGET.md](OPEX_BUDGET.md) | **v0.2** — 분봉 월 10만 원(D-017) 반영 |
+| (운영) 총괄 소통 방식 | [COMMS.md](COMMS.md) | 회계팀 → 총괄 회신 채널(세션 메시지 막힘 대응). 최신 회신 표 포함 |
 | (추가) 3일 모의 회계 절차·결산 양식 | [PAPER_3DAY_FINANCE.md](PAPER_3DAY_FINANCE.md) | v0.3 — 5거래일 모의 11/26~12/2(D-043), 운용 금액 유연(D-044), 첫 체결일 수수료 확정(C-2) + 결산 요약(12/3 보고) |
 
 ## 회계팀 후속 일정
