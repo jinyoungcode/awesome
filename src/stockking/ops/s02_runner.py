@@ -299,6 +299,14 @@ def read_plan(path: Path) -> list[dict]:
         return list(csv.DictReader(fh))
 
 
+def submit_capital_error(rows: list[dict], bal: dict, starting_cash: int) -> str | None:
+    """D-044 검사는 계획에 매수가 있을 때만, 총자산 기준. 청산(X_STOP 등)만 있는 날은 검사하지 않는다(총괄 11/30)."""
+    from ..risk.stages import account_equity, capital_error
+    if not any(str(r.get("side", "")).lower() == "buy" for r in rows):
+        return None
+    return capital_error(account_equity(bal), starting_cash)
+
+
 def _inputs(a):
     bars = load_bars_csv(a.bars)
     universe = {ln.strip().zfill(6) for ln in Path(a.universe).read_text(encoding="utf-8").split() if ln.strip()}
@@ -363,9 +371,8 @@ def main(argv: list[str] | None = None) -> int:
             print("주문계획 0건")
             return 0
         kis = make_client(a)
-        from ..risk.stages import capital_error
         bal = kis.inquire_balance()
-        if (err := capital_error(bal.get("cash_d2") or bal["cash"], state["starting_cash"])):
+        if (err := submit_capital_error(rows, bal, state["starting_cash"])):
             print(f"중단: {err}")
             return 2
         prices = {r["ticker"]: kis.inquire_price(r["ticker"])["base_price"] for r in rows}

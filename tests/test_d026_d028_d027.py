@@ -438,3 +438,67 @@ def test_one_share_exception_still_bound_by_trade_loss_2pct():
                                        order_target=30_000, sizing_exception="ONE_SHARE_OVER"),
                           AccountSnapshot(150_000, {}, {"005930": 45_200}, 150_000), reference_price=45_200)
     assert not d and any("POSITION_WEIGHT" in r or "ONE_SHARE_PRICE" in r for r in d.reasons)   # 30.1% 초과
+
+
+# ---------- 11/30 D-044 검사 버그: 매수 뒤 예수금 감소로 청산 매도까지 막힘 ----------
+class _AfterBuyKis(FakeKis):
+    """운용 금액 auto 1천만, T1 으로 195만 원어치 산 뒤: 예수금 804만, 총자산 999만(수수료로 1천만 미만)."""
+    def __init__(self, price=162_500, equity=9_990_000):
+        super().__init__(price=price, positions={"035420": (12, 162_500)})
+        self.equity = equity
+
+    def inquire_balance(self):
+        return {"cash": 8_046_230, "cash_d2": 8_046_230, "total_equity": self.equity, "positions": self.positions}
+
+
+def _auto_10m(monkeypatch, tmp_path):
+    import json
+    f = tmp_path / "cap.json"
+    f.write_text(json.dumps({"capital": 10_000_000}), encoding="utf-8")
+    monkeypatch.setenv("STOCKKING_OPERATING_CAPITAL", "auto")
+    monkeypatch.setenv("STOCKKING_AUTO_CAPITAL_FILE", str(f))
+
+
+def test_t2_sell_not_blocked_by_d044_after_buy(monkeypatch, tmp_path):
+    from datetime import datetime as dt
+    _auto_10m(monkeypatch, tmp_path)
+    recs = [{"event": "tech_order", "scenario": "T1", "symbol": "035420", "accepted": True,
+             "ts": "2026-11-30T09:05:00"}]
+    msg = tech_orders.run_scenario("T2", _AfterBuyKis(), Journal(), "035420", "op", recs,
+                                   now=dt(2026, 11, 30, 10, 0), mode=TradingMode.PAPER, dry_run=True)
+    assert "관문 통과" in msg and "sell" in msg
+
+
+def test_t2_sell_allowed_even_with_kill_switch_and_low_cash(monkeypatch, tmp_path):
+    from datetime import datetime as dt
+    _auto_10m(monkeypatch, tmp_path)
+    KillSwitch().trip("drill")                                            # conftest 가 tmp 경로로 돌림
+    recs = [{"event": "tech_order", "scenario": "T1", "symbol": "035420", "accepted": True,
+             "ts": "2026-11-30T09:05:00"}]
+    msg = tech_orders.run_scenario("T2", _AfterBuyKis(), Journal(), "035420", "op", recs,
+                                   now=dt(2026, 11, 30, 10, 0), mode=TradingMode.PAPER, dry_run=True)
+    assert "관문 통과" in msg                                            # D-026 청산 매도 허용
+
+
+def test_buy_d044_uses_total_equity_and_cash_checked_separately(monkeypatch, tmp_path):
+    _auto_10m(monkeypatch, tmp_path)
+    # 총자산 1천만 이상이면(예수금 804만이어도) 매수 검사 통과 → 관문이 현금으로 따로 확인
+    msg = tech_orders.run_scenario("T3", _AfterBuyKis(price=100_000, equity=10_000_000), Journal(), "000660", "op",
+                                   [], mode=TradingMode.PAPER, dry_run=True)
+    assert "관문 통과" in msg
+    with pytest.raises(RuntimeError, match="총자산"):                     # 총자산 < 운용 금액 → 매수 중단
+        tech_orders.run_scenario("T3", _AfterBuyKis(price=100_000, equity=9_990_000), Journal(), "000660", "op",
+                                 [], mode=TradingMode.PAPER, dry_run=True)
+    from stockking.risk import RiskGate
+    big = OrderRequest("000660", Side.BUY, 1, OrderType.LIMIT, 9_000_000, "t")
+    d = RiskGate().check(big, AccountSnapshot(8_046_230, {}, {"000660": 9_000_000}, 8_046_230))
+    assert not d and any("INSUFFICIENT_CASH" in r for r in d.reasons)  # 주문 가능 현금 초과는 관문이 거부
+
+
+def test_s02_exit_only_day_skips_d044(monkeypatch):
+    from stockking.ops.s02_runner import submit_capital_error
+    bal = {"cash": 10_000, "cash_d2": 10_000, "total_equity": 100_000}
+    exits = [{"side": "SELL", "reason_code": "X_STOP"}, {"side": "SELL", "reason_code": "X_KILL"}]
+    assert submit_capital_error(exits, bal, 150_000) is None             # 청산만 → 검사 안 함
+    assert "총자산" in submit_capital_error(exits + [{"side": "BUY"}], bal, 150_000)
+    assert submit_capital_error([{"side": "BUY"}], {"cash": 10_000, "total_equity": 160_000}, 150_000) is None
