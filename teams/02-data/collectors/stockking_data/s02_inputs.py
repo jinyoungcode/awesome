@@ -127,7 +127,8 @@ def judge(symbol: str, market: str, bars: list[dict], status: dict | None, T: da
 
 def build(q, T: date, kospi200: list[str], kosdaq150: list[str], out: Path,
           kosdaq150_code: str | None = None, extra_symbols: list[str] | None = None, log=print,
-          names: dict[str, str] | None = None, capital: int = DEFAULT_CAPITAL, status_now: bool | None = None) -> dict:
+          names: dict[str, str] | None = None, capital: int = DEFAULT_CAPITAL, status_now: bool | None = None,
+          minute_root: Path | None = None) -> dict:
     """status_now: 종목 상태(U6/U7)를 지금 조회해 T일 상태로 쓸지. 기본은 T가 오늘일 때만.
     자정을 넘겨 T(직전 거래일) 파일을 만들 때, 그 사이 거래일이 없으면 True로 지정해도 된다."""
     check_status = (T == date.today()) if status_now is None else status_now
@@ -164,6 +165,7 @@ def build(q, T: date, kospi200: list[str], kosdaq150: list[str], out: Path,
     bad_ohlc: list[str] = []
     cache = out / "_cache"
     cache.mkdir(parents=True, exist_ok=True)
+    t_check = {"enabled": minute_root is not None, "checked": 0, "replaced": 0, "no_minute": 0, "samples": []}
     for i, s in enumerate(symbols, 1):
         cf = cache / f"{s}.json"
         cached = None
@@ -190,6 +192,8 @@ def build(q, T: date, kospi200: list[str], kosdaq150: list[str], out: Path,
                                       ensure_ascii=False), encoding="utf-8")
             tmp.replace(cf)
             tag = "조회"
+        if minute_root is not None:
+            bars = fix_t_row(q, minute_root, s, T, bars, t_check, log)
         good = [b for b in bars if valid_ohlc(b)]
         bad_ohlc += [f"{b['symbol']} {b['date']}" for b in bars if not valid_ohlc(b)]
         all_bars += good
@@ -214,7 +218,9 @@ def build(q, T: date, kospi200: list[str], kosdaq150: list[str], out: Path,
         "universe_passed": len(universe), "bars_rows": len(all_bars),
         "excluded_by_rule": exclusion_counts(verdicts),
         "regime": regime,
-        "warnings": [f"REGIME_ON {nm}" + (" (전환)" if st["changed"] else "") for nm, st in regime.items() if st["on"]]
+        "t_row_check": t_check,
+        "warnings": ([f"T_ROW_FIXED {t_check['replaced']}/{t_check['checked']} — T일 일봉을 KRX 분봉 기준으로 교체"] if t_check["replaced"] else [])
+                    + [f"REGIME_ON {nm}" + (" (전환)" if st["changed"] else "") for nm, st in regime.items() if st["on"]]
                     + [f"REGIME_OFF 전환 {nm}" for nm, st in regime.items() if st["changed"] and not st["on"]],
         "index_rows": {"KOSPI200": len(k2), "KOSDAQ150": len(kq), "kosdaq150_code": kq_code},
         "bad_ohlc_excluded": bad_ohlc[:50], "bad_ohlc_count": len(bad_ohlc),
@@ -331,3 +337,59 @@ def exclusion_counts(verdicts: list[Verdict]) -> dict[str, int]:
             key = r.split(" ")[0] if r.startswith("U") else r
             counts[key] = counts.get(key, 0) + 1
     return dict(sorted(counts.items()))
+
+
+def krx_bar_from_minutes(rows: list[dict]) -> dict | None:
+    """KRX 1분봉(정규장 연속매매 + 장 마감 동시호가)으로 그날 공식 일봉을 다시 만든다.
+    종가 = 동시호가 봉 종가(없으면 마지막 연속매매 봉), 거래대금 = 그 봉의 누적 거래대금."""
+    from .minute_loader import session_of
+    rs = sorted((r for r in rows if session_of(r["time"]) in ("CONTINUOUS", "CLOSE_AUCTION")), key=lambda r: r["time"])
+    if not rs:
+        return None
+    last = rs[-1]
+    return {"open": int(rs[0]["open"]), "high": max(int(r["high"]) for r in rs), "low": min(int(r["low"]) for r in rs),
+            "close": int(last["close"]), "volume": sum(int(r["volume"]) for r in rs),
+            "value": int(last["cum_value"]) if str(last.get("cum_value", "")).strip() else None,
+            "close_session": session_of(last["time"])}
+
+
+def fix_t_row(q, minute_root: Path, symbol: str, T: date, bars: list[dict], t_check: dict, log=print) -> list[dict]:
+    """KIS 일봉 TR의 '당일(T)' 행은 장 마감 후에도 KRX 공식 종가와 다를 수 있다(11/30 005930: 189,200 vs 191,700, 대표 확인).
+    KRX 분봉(clean/minute_kr, 없으면 받아서 저장)으로 T행을 다시 만들어 다르면 교체한다. 과거 행은 건드리지 않는다."""
+    import csv as _csv
+    import gzip
+    from . import minute_job
+    from .store import add_lines, write_csv_gz
+    t = T.isoformat()
+    idx = next((i for i, b in enumerate(bars) if b["date"] == t), None)
+    if idx is None:
+        return bars
+    f = minute_root / "clean" / "minute_kr" / f"date={t}" / f"{symbol}.csv.gz"
+    if f.exists():
+        with gzip.open(f, "rt", encoding="utf-8") as fh:
+            mrows = list(_csv.DictReader(fh))
+    else:
+        try:
+            _, mrows = q.minute_bars(symbol, T)
+        except Exception as e:  # noqa: BLE001
+            log(f"    {symbol} T일 분봉 조회 실패: {e}")
+            mrows = []
+        if mrows:
+            write_csv_gz(f, minute_job.FIELDS, mrows)
+            add_lines(f.parent / "_done.txt", [symbol])
+    kb = krx_bar_from_minutes(mrows)
+    if kb is None:
+        t_check["no_minute"] += 1
+        return bars
+    t_check["checked"] += 1
+    old = bars[idx]
+    new = {**old, **{k: kb[k] for k in ("open", "high", "low", "close", "volume")}}
+    if kb["value"] is not None:
+        new["value"] = kb["value"]
+    if any(new[k] != old[k] for k in ("open", "high", "low", "close", "volume", "value")):
+        t_check["replaced"] += 1
+        if len(t_check["samples"]) < 20:
+            t_check["samples"].append({"symbol": symbol, "kis_daily": {k: old[k] for k in ("open", "high", "low", "close", "volume", "value")},
+                                       "krx_minute": {k: new[k] for k in ("open", "high", "low", "close", "volume", "value")}})
+        bars = bars[:idx] + [new] + bars[idx + 1:]
+    return bars

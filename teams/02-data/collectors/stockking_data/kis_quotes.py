@@ -133,12 +133,12 @@ class KisQuotes:
         return out
 
     # --- 일봉 ---
-    def daily_bars(self, symbol: str, start: date, end: date, adjusted: bool = True) -> list[dict]:
+    def daily_bars(self, symbol: str, start: date, end: date, adjusted: bool = True, market: str = "J") -> list[dict]:
         """[start, end] 일봉. 약 100영업일 이하 구간으로 나눠 조회 후 합침. 오래된 날짜 → 최신 순."""
         out: dict[str, dict] = {}
         for ws, we in self._windows(start, end):
             _, rows = self._paged(P_DAILY_CHART, TR_DAILY_CHART, {
-                "FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": symbol,
+                "FID_COND_MRKT_DIV_CODE": market, "FID_INPUT_ISCD": symbol,   # J=KRX, NX=NXT, UN=통합 ⚠
                 "FID_PERIOD_DIV_CODE": "D", "FID_ORG_ADJ_PRC": "0" if adjusted else "1",
             }, ws, we)
             for r in rows:

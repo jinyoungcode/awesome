@@ -124,6 +124,8 @@ def main(argv=None) -> int:
             p.add_argument("--out", required=True)
             p.add_argument("--kosdaq150-code")
             p.add_argument("--extra-symbols", default="", help="보유 종목 등 추가 일봉 대상, 쉼표 구분")
+            p.add_argument("--no-t-row-fix", action="store_true",
+                           help="T일 일봉을 KRX 분봉으로 교정하지 않음(기본은 교정: 분봉 없으면 받아서 minute_kr에도 저장)")
             p.add_argument("--status-now", action="store_true",
                            help="자정 이후 직전 거래일(--date) 파일을 만들 때, 지금 조회한 종목 상태를 그날 상태로 사용")
             p.add_argument("--capital", type=int, default=None,
@@ -164,6 +166,14 @@ def main(argv=None) -> int:
     mx.add_argument("--include-after-hours", action="store_true")
     mr = sub.add_parser("minute-reconcile", help="실시간 재집계 분봉(minute_kr_rt) ↔ REST 분봉(minute_kr) 대조. KIS 호출 없음")
     mr.add_argument("--date", type=date.fromisoformat, default=date.today())
+    ba = sub.add_parser("bars-audit", help="일봉 점검: 날짜 겹치는 두 bars.csv 비교 / T일 일봉 vs KRX 분봉. KIS 호출 없음")
+    ba.add_argument("--bars", required=True, help="점검할 bars.csv")
+    ba.add_argument("--other-bars", help="다른 날 만든 bars.csv (겹치는 날짜 비교: 당일 행이 나중에 바뀌는지)")
+    ba.add_argument("--minute-date", type=date.fromisoformat, help="이 날짜 일봉을 clean/minute_kr 분봉과 대조")
+    dp = sub.add_parser("daily-probe", help="일봉 TR 시장구분(J/NX/UN)·도메인(모의/실전)별 값 비교 — 11/30 종가 오류 원인 조사")
+    dp.add_argument("--symbols", default="005930,025980,009150,000270")
+    dp.add_argument("--date", type=date.fromisoformat, required=True)
+    dp.add_argument("--with-live", action="store_true", help="실전 시세 전용 키(D-041)로도 조회")
     sub.add_parser("live-quotes-selftest", help="D-041 실전 시세 전용 클라이언트의 주문·잔고 거부 점검 (네트워크 없음)")
     sub.add_parser("minute-status", help="국내 1분봉 적재 현황(날짜 범위·종목 수·결측률). KIS 호출 없음")
     a = ap.parse_args(argv)
@@ -191,6 +201,38 @@ def main(argv=None) -> int:
         t = r["totals"]
         print(f"{r['date']}: rt 종목 {r['symbols']}, REST 봉 {t['bars_rest']}, rt 누락 {t['rt_missing']}, rt 초과 {t['rt_extra']}, "
               f"가격 불일치 {t['price_diff']}, 거래량 불일치(>1%) {t['volume_diff']}, 일치율 {r['match_rate_pct']}%")
+        print(f"상세: {f}")
+        return 0
+
+    if a.cmd == "bars-audit":
+        from stockking_data.bars_audit import audit
+        r = audit(Path(a.bars).expanduser(), a.other_bars and Path(a.other_bars).expanduser(), a.minute_date,
+                  data_root() if a.minute_date else None)
+        f = Path(a.bars).expanduser().parent / "bars_audit.json"
+        f.write_text(json.dumps(r, ensure_ascii=False, indent=2), encoding="utf-8")
+        for k, v in r.items():
+            if isinstance(v, dict) and "summary" in v:
+                print(f"{k}: {v['summary']}")
+        print(f"상세: {f}")
+        return 0
+
+    if a.cmd == "daily-probe":
+        clients = [("모의", _client())] + ([("실전", _client(True))] if a.with_live else [])
+        res = []
+        for dom, q in clients:
+            for mk in ("J", "NX", "UN"):
+                for s in [x.strip().zfill(6) for x in a.symbols.split(",") if x.strip()]:
+                    try:
+                        rows = [r for r in q.daily_bars(s, a.date, a.date, adjusted=False, market=mk) if r["date"] == a.date.isoformat()]
+                        r = rows[0] if rows else {}
+                        res.append({"domain": dom, "market": mk, "symbol": s, **{k: r.get(k) for k in ("open", "high", "low", "close", "volume", "value")}})
+                    except Exception as e:  # noqa: BLE001
+                        res.append({"domain": dom, "market": mk, "symbol": s, "error": str(e)[:120]})
+        for r in res:
+            print(f"  {r['domain']} {r['market']:<2} {r['symbol']} " + (r.get("error") or
+                  f"O {r['open']} H {r['high']} L {r['low']} C {r['close']} V {r['volume']} 대금 {r['value']}"))
+        f = data_root() / f"daily_probe_{a.date.isoformat()}.json"
+        f.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"상세: {f}")
         return 0
 
@@ -309,7 +351,8 @@ def main(argv=None) -> int:
         kq = read_constituent_names(a.kosdaq150) if a.kosdaq150 else {}
         m = s02_inputs.build(q, a.date, sorted(k2), sorted(kq), out,
                              a.kosdaq150_code, [s.strip().zfill(6) for s in a.extra_symbols.split(",") if s.strip()],
-                             names=k2 | kq, capital=capital, status_now=True if a.status_now else None)
+                             names=k2 | kq, capital=capital, status_now=True if a.status_now else None,
+                             minute_root=None if a.no_t_row_fix else data_root())
         print(json.dumps(m, ensure_ascii=False, indent=2))
         return 0
 

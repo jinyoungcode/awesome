@@ -572,3 +572,46 @@ def test_minute_loader_blank_cum_value(tmp_path):
     write_csv_gz(tmp_path / "clean/minute_kr/date=2026-12-01/005930.csv.gz", minute_job.FIELDS, rows)
     got = load_minute(tmp_path, "005930", date(2026, 12, 1), date(2026, 12, 1))
     assert got[0]["value"] is None and got[0]["volume"] == 3
+
+
+def test_t_row_fixed_from_krx_minutes(tmp_path):
+    """11/30 사례 재현: KIS 일봉 당일 행 종가(189,200)가 KRX 동시호가 종가(191,700)와 다르면 교체."""
+    from stockking_data.store import write_csv_gz
+    rows = [{"date": T.isoformat(), "symbol": "005930", "time": t, "open": o, "high": h, "low": l, "close": c, "volume": v,
+             "cum_value": cv} for t, o, h, l, c, v, cv in [
+        ("09:00:00", 50000, 50500, 49800, 50100, 1000, 50_000_000), ("15:19:00", 50100, 50200, 50000, 50100, 500, 75_000_000),
+        ("15:32:00", 50400, 50400, 50400, 50400, 2000, 175_800_000), ("16:00:00", 50300, 50300, 50200, 50200, 10, 176_300_000)]]
+    write_csv_gz(tmp_path / f"data/clean/minute_kr/date={T.isoformat()}/005930.csv.gz", minute_job.FIELDS, rows)
+    m = s02_inputs.build(KisQuotes(FakeClient(), log=lambda *_: None), T, ["005930"], [], tmp_path / "out",
+                         log=lambda *_: None, status_now=True, minute_root=tmp_path / "data")
+    assert m["t_row_check"]["checked"] == 1 and m["t_row_check"]["replaced"] == 1
+    bars = {(r["date"], r["symbol"]): r for r in csv.DictReader((tmp_path / "out/bars.csv").open())}
+    t = bars[(T.isoformat(), "005930")]
+    assert (t["open"], t["high"], t["low"], t["close"], t["volume"], t["value"]) == ("50000", "50500", "49800", "50400", "3500", "175800000")
+    assert any(w.startswith("T_ROW_FIXED") for w in m["warnings"])
+    # 과거 행은 그대로
+    prev = sorted(k for k in bars if k[1] == "005930")[-2]
+    assert bars[prev]["close"] == str(50000 + 100)
+
+
+def test_t_row_fix_fetches_minutes_when_missing(tmp_path):
+    q = KisQuotes(FakeClient(), log=lambda *_: None)
+    m = s02_inputs.build(q, T, ["005930"], [], tmp_path / "out", log=lambda *_: None, status_now=True, minute_root=tmp_path / "data")
+    assert m["t_row_check"]["checked"] == 1
+    assert (tmp_path / f"data/clean/minute_kr/date={T.isoformat()}/005930.csv.gz").exists()
+
+
+def test_bars_audit_overlap_and_minute(tmp_path):
+    from stockking_data.bars_audit import audit
+    from stockking_data.store import write_csv, write_csv_gz
+    F = ["date", "symbol", "open", "high", "low", "close", "volume", "value"]
+    a = [{"date": "2026-11-27", "symbol": "005930", "open": 1, "high": 2, "low": 1, "close": 2, "volume": 5, "value": 9},
+         {"date": "2026-11-30", "symbol": "005930", "open": 1, "high": 3, "low": 1, "close": 189200, "volume": 5, "value": 9}]
+    b = [{"date": "2026-11-27", "symbol": "005930", "open": 1, "high": 2, "low": 1, "close": 3, "volume": 5, "value": 9}]
+    write_csv(tmp_path / "a.csv", F, a); write_csv(tmp_path / "b.csv", F, b)
+    write_csv_gz(tmp_path / "clean/minute_kr/date=2026-11-30/005930.csv.gz", minute_job.FIELDS,
+                 [{"date": "2026-11-30", "symbol": "005930", "time": "15:32:00", "open": 191700, "high": 191700, "low": 191700,
+                   "close": 191700, "volume": 5, "cum_value": 9}])
+    r = audit(tmp_path / "a.csv", tmp_path / "b.csv", date(2026, 11, 30), tmp_path)
+    assert r["overlap"]["diff_rows"] == 1 and r["overlap"]["field_counts"]["close"] == 1
+    assert r["minute"]["diff_rows"] == 1 and r["minute"]["samples"][0]["close_gap_pct"] == round((189200 / 191700 - 1) * 100, 3)
