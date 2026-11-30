@@ -480,19 +480,41 @@ def test_t2_sell_allowed_even_with_kill_switch_and_low_cash(monkeypatch, tmp_pat
     assert "관문 통과" in msg                                            # D-026 청산 매도 허용
 
 
-def test_buy_d044_uses_total_equity_and_cash_checked_separately(monkeypatch, tmp_path):
+def test_buy_d044_auto_not_rechecked_numeric_uses_total_equity(monkeypatch, tmp_path):
+    """리스크실 ③: auto 는 고정 뒤 재검사 안 함(총자산 999만 < 1천만이어도 매수 진행). 숫자 지정은 총자산과 비교."""
     _auto_10m(monkeypatch, tmp_path)
-    # 총자산 1천만 이상이면(예수금 804만이어도) 매수 검사 통과 → 관문이 현금으로 따로 확인
-    msg = tech_orders.run_scenario("T3", _AfterBuyKis(price=100_000, equity=10_000_000), Journal(), "000660", "op",
+    msg = tech_orders.run_scenario("T3", _AfterBuyKis(price=100_000, equity=9_990_000), Journal(), "000660", "op",
                                    [], mode=TradingMode.PAPER, dry_run=True)
     assert "관문 통과" in msg
-    with pytest.raises(RuntimeError, match="총자산"):                     # 총자산 < 운용 금액 → 매수 중단
+    monkeypatch.setenv("STOCKKING_OPERATING_CAPITAL", "10000000")
+    with pytest.raises(RuntimeError, match="총자산"):                     # 숫자 지정 1천만 > 총자산 999만 → 매수 중단
         tech_orders.run_scenario("T3", _AfterBuyKis(price=100_000, equity=9_990_000), Journal(), "000660", "op",
                                  [], mode=TradingMode.PAPER, dry_run=True)
-    from stockking.risk import RiskGate
-    big = OrderRequest("000660", Side.BUY, 1, OrderType.LIMIT, 9_000_000, "t")
-    d = RiskGate().check(big, AccountSnapshot(8_046_230, {}, {"000660": 9_000_000}, 8_046_230))
-    assert not d and any("INSUFFICIENT_CASH" in r for r in d.reasons)  # 주문 가능 현금 초과는 관문이 거부
+    monkeypatch.setenv("STOCKKING_OPERATING_CAPITAL", "9990000")
+    assert "관문 통과" in tech_orders.run_scenario("T3", _AfterBuyKis(price=100_000, equity=9_990_000), Journal(),
+                                                 "000660", "op", [], mode=TradingMode.PAPER, dry_run=True)
+
+
+def test_buy_needs_cash_for_order_plus_fee():
+    """미수 방지: 주문 금액 + 예상 수수료(0.15%) ≤ 주문 가능 현금."""
+    acct = lambda cash: AccountSnapshot(cash, {"005930": Position("005930", 10, 50_000)},   # noqa: E731
+                                        {"000660": 100_000, "005930": 50_000}, cash + 500_000)  # 비중 16.7%
+    o = OrderRequest("000660", Side.BUY, 1, OrderType.LIMIT, 100_000, "t")
+    assert RiskGate().check(o, acct(100_150))                            # 100,000 + 150 = 100,150 딱 맞음
+    d = RiskGate().check(o, acct(100_149))
+    assert not d and any("INSUFFICIENT_CASH" in r and "수수료 150" in r for r in d.reasons)
+
+
+def test_cancels_not_blocked_by_d044_or_kill_switch(monkeypatch, tmp_path):
+    from datetime import datetime as dt
+    monkeypatch.setenv("STOCKKING_OPERATING_CAPITAL", "10000000")        # 숫자 지정 + 총자산 부족 상황
+    KillSwitch().trip("drill")
+    k, j = _AfterBuyKis(equity=1_000), Journal()
+    recs = [{"event": "tech_order", "scenario": s, "symbol": "000660", "accepted": True, "broker_order_id": o,
+             "qty": 1, "ts": "2026-11-30T09:05:00"} for s, o in (("T1", "11"), ("T3", "12"))]
+    assert "성공" in tech_orders.run_scenario("T1-cancel", k, j, None, "op", recs, mode=TradingMode.PAPER)
+    assert "성공" in tech_orders.run_scenario("T3-cancel", k, j, None, "op", recs, now=dt(2026, 11, 30, 15, 20),
+                                             mode=TradingMode.PAPER)
 
 
 def test_s02_exit_only_day_skips_d044(monkeypatch):
