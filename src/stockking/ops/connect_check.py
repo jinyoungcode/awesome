@@ -77,7 +77,8 @@ def main(argv: list[str] | None = None) -> int:
         if _auto_requested():
             cap = fix_capital_logged(orderable, operator=a.operator, command="connect_check")
             print(f"  운용 금액 auto(D-046): {cap:,}원")
-        err = capital_error(orderable)
+        from ..risk.stages import account_equity
+        err = capital_error(account_equity(bal))   # 3-1 은 매수 점검 주문 전 검사 — 총자산 기준(총괄 11/30)
         cl.check("3-1. 운용 금액 ≤ 모의 예수금 (D-044)", err is None, err or f"운용 금액 {operating_capital():,}원")
     except Exception as e:  # noqa: BLE001
         cl.check("3. 잔고 조회", False, str(e))

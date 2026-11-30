@@ -125,12 +125,19 @@ def operating_capital() -> int:
     return value
 
 
-def capital_error(broker_cash: int, capital: int | None = None) -> str | None:
-    """D-044: 운용 금액이 모의 계좌 예수금보다 크면 오류. 작거나 같으면 정상(경고 없음)."""
+def account_equity(bal: dict) -> int:
+    """계좌 총자산 = 예수금 + 보유 평가액 (KIS tot_evlu_amt). 없으면 예수금(D+2)."""
+    return int(bal.get("total_equity") or bal.get("cash_d2") or bal.get("cash") or 0)
+
+
+def capital_error(account_total_equity: int, capital: int | None = None) -> str | None:
+    """D-044 매수 전 검사: 운용 금액이 계좌 **총자산(예수금+보유 평가액)**보다 크면 오류.
+    총괄 결정(11/30): 매도·청산에는 적용하지 않는다(호출하는 쪽이 매수일 때만 부름). 주문 금액이 주문 가능 현금을
+    넘는지는 관문 INSUFFICIENT_CASH 가 따로 본다. 11/30 실측: 매수 뒤 예수금만 비교해 T2 매도까지 막혔음."""
     capital = capital or operating_capital()
-    if capital > broker_cash:
-        return (f"운용 금액 {capital:,}원 > 모의 계좌 예수금 {broker_cash:,}원 — "
-                "STOCKKING_OPERATING_CAPITAL 을 예수금 이하로 낮추세요(D-044)")
+    if capital > account_total_equity:
+        return (f"운용 금액 {capital:,}원 > 모의 계좌 총자산 {account_total_equity:,}원(예수금+평가액) — "
+                "STOCKKING_OPERATING_CAPITAL 을 총자산 이하로 낮추세요(D-044)")
     return None
 
 

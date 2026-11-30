@@ -121,13 +121,14 @@ def pick_symbol(scenario: str, candidates: dict[str, list[dict]] | None, rank: i
     return rows[idx - 1]["symbol"] if 0 < idx <= len(rows) else None
 
 
-def _tech_snapshot(kis, symbol: str):
-    """점검 주문은 운용 금액(D-044/D-046) 기준으로 비중·손실·D-005 목표를 계산한다."""
-    from ..risk.stages import operating_capital
+def _tech_snapshot(kis, symbol: str, buying: bool = True):
+    """점검 주문은 운용 금액(D-044/D-046) 기준으로 비중·손실·D-005 목표를 계산한다.
+    D-044 검사(운용 금액 ≤ 총자산)는 매수일 때만 — 청산 매도(T2)는 막지 않는다(총괄 11/30)."""
+    from ..risk.stages import account_equity, operating_capital
     from ..sizing import order_target
     q, bal = kis.inquire_price(symbol), kis.inquire_balance()
     broker_cash = bal.get("cash_d2") or bal["cash"]
-    if (err := capital_error(broker_cash)):
+    if buying and (err := capital_error(account_equity(bal))):
         raise RuntimeError(err)
     capital = operating_capital()
     positions = {s: Position(s, qty, avg) for s, (qty, avg) in bal["positions"].items()}
@@ -172,7 +173,7 @@ def run_scenario(scenario: str, kis, journal: Journal, symbol: str | None, opera
     if not symbol:
         raise ValueError(f"{scenario}: 쓸 종목이 없습니다 — 후보 파일에 해당 순위 후보가 없거나(T5 는 in_band=False 제외) "
                          "--candidates/--symbol 이 빠졌습니다. T5 면 '해당 없음'으로 기록하고 건너뜁니다")
-    q, positions, snap, target = _tech_snapshot(kis, symbol)
+    q, positions, snap, target = _tech_snapshot(kis, symbol, buying=scenario != "T2")
     limits = limits_for(resolve_stage())
     price = q["price"]
 
