@@ -167,10 +167,15 @@ class IntradayStrategy(Protocol):
 
 ### 8.3 자료팀 DATA_DICTIONARY v0.3 반영 (2026-11-30)
 - **봉 시각 = 구간 시작**(확정): 실시간 재집계(`minute_kr_rt`)도 같은 기준입니다(§8.2 그대로).
-- **세션 구분은 로더에서**: 원본 파일(자료팀 `minute_kr`, 러너 `minute_kr_rt`)은 필드를 바꾸지 않습니다. 분봉 백테스트 로더 `backtest.intraday.load_minute_bars` 가 읽을 때 `session` 을 붙입니다.
-  - `REGULAR`: 09:00:00~15:19:00 → 백테스트·전략 입력
-  - `CLOSE_AUCTION`: 15:32:00 봉(장 마감 동시호가 체결 1건) → '종가 체결 가정'에만 씀
-  - `AFTER_HOURS`: 15:40 이후(16:00 등) → 제외
-  - 그 밖 시각(15:20~15:31 등)이 나오면 `UNKNOWN` 으로 표시하고 경고합니다. 조용히 버리지 않습니다.
+- **세션 구분은 자료팀 로더 기준으로 통일**(자료팀 ab529d6 `minute_loader.load_minute`): 원본(`minute_kr`, `minute_kr_rt`)은 바꾸지 않고, 읽을 때 `session` 을 붙입니다.
+  - `PRE_OPEN` 09:00 미만 → 제외
+  - `CONTINUOUS` 09:00 이상 ~ 15:20 미만 → 백테스트·전략 입력
+  - `CLOSE_AUCTION` 15:20 이상 ~ 15:40 미만(실측 15:32:00 봉) → '종가 체결 가정'에만 씀
+  - `AFTER_HOURS` 15:40 이상 → 기본 제외
+  - 분당 거래대금 `value` 는 `cum_value` 차분입니다(자료팀 로더가 붙임).
+- **백테스트 입력 방식**: `stockking` 패키지가 `teams/02-data/…` 를 import 하지 않도록(패키지 경계), 자료팀 내보내기 CLI 결과를 입력으로 씁니다.
+  - `collect.py minute-export --symbols … --start … --out "%USERPROFILE%\stockking-data\bt\minute.csv"`
+  - 열: `date,symbol,time,session,open,high,low,close,volume,value,cum_value`
+  - `backtest.intraday` 로더는 `session` 열이 있으면 그대로 쓰고, 없으면(`minute_kr_rt` 직접 읽기 등) **같은 경계 규칙**을 적용합니다. 경계값은 자료팀 로더와 같은지 테스트로 고정합니다(09:00/15:20/15:40).
 - **데이트레이딩 영향**: D 시리즈는 15:15 에 전량 청산하므로 `CLOSE_AUCTION` 봉을 체결에 쓰지 않습니다. 11/30 삼성전자 동시호가 봉(191,700원)과 일봉 종가(189,200원), 누적 거래대금 불일치는 자료팀이 공식 값을 확인 중입니다. 확인 전까지 '종가 체결 가정'이 필요한 전략(일봉 S02 비교 등)은 **일봉 종가**를 기준으로 씁니다.
-- 테스트(P1): 시각별 session 분류, UNKNOWN 경고, AFTER_HOURS 제외, REGULAR 만 신호에 쓰이는지
+- 테스트(P1): 시각별 session 분류(자료팀 경계와 동일), AFTER_HOURS·PRE_OPEN 제외, CONTINUOUS 만 신호에 쓰이는지, 내보내기 CSV 열 순서 그대로 읽기
