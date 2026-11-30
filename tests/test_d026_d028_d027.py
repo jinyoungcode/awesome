@@ -417,3 +417,24 @@ def test_one_share_exception_uses_weight_rule_not_order_cap():
     normal = OrderRequest("005930", Side.BUY, 1, OrderType.LIMIT, 34_000, "S02", stop_price=33_500)
     d = RiskGate(L).check(normal, AccountSnapshot(150_000, {}, {"005930": 34_000}, 150_000), reference_price=34_000)
     assert not d and any("ORDER_VALUE" in r for r in d.reasons)
+
+
+def test_one_share_exception_still_bound_by_trade_loss_2pct():
+    """리스크실 11/30: 실전 1주 예외는 33,000원 절대 상한 대신 D-025 비중 30.1% — 단 1건 손실 2%(15만 원 → 3,000원)는 반드시 적용.
+    45,000원 1주면 손절 폭 6.7% 이내(손절가 42,000원 이상)여야 통과."""
+    from stockking.risk.stages import CapitalStage, limits_for
+    L = limits_for(CapitalStage.T0)
+    acct = AccountSnapshot(150_000, {}, {"005930": 45_000}, 150_000)
+
+    def chk(stop):
+        o = OrderRequest("005930", Side.BUY, 1, OrderType.LIMIT, 45_000, "S02", stop_price=stop,
+                         order_target=30_000, sizing_exception="ONE_SHARE_OVER")
+        return RiskGate(L).check(o, acct, reference_price=45_000)
+    assert chk(42_000)                                                  # 손실 3,000원 = 2% → 통과
+    d = chk(41_900)                                                     # 3,100원 > 2%
+    assert not d and any("TRADE_LOSS" in r for r in d.reasons)
+    assert not any("ORDER_VALUE" in r for r in chk(42_000).reasons)    # 33,000원 상한은 1주 예외에 미적용
+    d = RiskGate(L).check(OrderRequest("005930", Side.BUY, 1, OrderType.LIMIT, 45_200, "S02", stop_price=44_000,
+                                       order_target=30_000, sizing_exception="ONE_SHARE_OVER"),
+                          AccountSnapshot(150_000, {}, {"005930": 45_200}, 150_000), reference_price=45_200)
+    assert not d and any("POSITION_WEIGHT" in r or "ONE_SHARE_PRICE" in r for r in d.reasons)   # 30.1% 초과
