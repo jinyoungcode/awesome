@@ -113,8 +113,12 @@ def make_plan(state: dict, bars, universe: set[str], markets: dict[str, str], in
     taken: list[str] = []
 
     def sizer(sym: str, limit: int, stop: float):
+        from ..risk.stages import limits_for, resolve_stage
+        from ..sizing import order_value_cap
+        held = state["positions"].get(sym, {})
+        cap = order_value_cap(limits_for(resolve_stage()), equity, int(held.get("qty", 0)) * limit if held else 0)
         d = d005_size(limit, stop, state["starting_cash"], state["realized_pnl"], equity,
-                      over + sum(1 for t in taken if t == ONE_SHARE_OVER))
+                      over + sum(1 for t in taken if t == ONE_SHARE_OVER), max_value=cap)
         if d.qty is not None:
             taken.append(d.exception)
         return d.qty, d.exception
