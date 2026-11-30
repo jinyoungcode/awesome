@@ -547,3 +547,18 @@ def test_minute_loader_sessions(tmp_path):
         ("09:00:00", "CONTINUOUS", 100), ("09:01:00", "CONTINUOUS", 150), ("15:19:00", "CONTINUOUS", 150),
         ("15:32:00", "CLOSE_AUCTION", 500)]
     assert session_of("16:00:00") == "AFTER_HOURS" and session_of("08:59:00") == "PRE_OPEN"
+
+
+def test_minute_reconcile(tmp_path):
+    from stockking_data.minute_reconcile import reconcile_day
+    from stockking_data.store import write_csv_gz
+    def bar(t, c, v):
+        return {"date": "2026-12-01", "symbol": "005930", "time": t, "open": c, "high": c, "low": c, "close": c, "volume": v, "cum_value": 0}
+    write_csv_gz(tmp_path / "clean/minute_kr/date=2026-12-01/005930.csv.gz", minute_job.FIELDS,
+                 [bar("09:00:00", 100, 1000), bar("09:01:00", 101, 1000), bar("09:02:00", 102, 1000), bar("16:00:00", 99, 5)])
+    write_csv_gz(tmp_path / "clean/minute_kr_rt/date=2026-12-01/005930.csv.gz", minute_job.FIELDS,
+                 [bar("09:00:00", 100, 1000), bar("09:01:00", 105, 1000), bar("09:03:00", 103, 1)])
+    r = reconcile_day(tmp_path, "2026-12-01")
+    t = r["totals"]
+    assert (t["bars_rest"], t["rt_missing"], t["rt_extra"], t["price_diff"], t["volume_diff"]) == (3, 1, 1, 1, 0)
+    assert r["match_rate_pct"] == round(1 / 3 * 100, 2)

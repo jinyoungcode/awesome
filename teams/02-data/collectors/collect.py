@@ -162,6 +162,8 @@ def main(argv=None) -> int:
     mx.add_argument("--end", type=date.fromisoformat, default=date.today())
     mx.add_argument("--out", required=True)
     mx.add_argument("--include-after-hours", action="store_true")
+    mr = sub.add_parser("minute-reconcile", help="실시간 재집계 분봉(minute_kr_rt) ↔ REST 분봉(minute_kr) 대조. KIS 호출 없음")
+    mr.add_argument("--date", type=date.fromisoformat, default=date.today())
     sub.add_parser("live-quotes-selftest", help="D-041 실전 시세 전용 클라이언트의 주문·잔고 거부 점검 (네트워크 없음)")
     sub.add_parser("minute-status", help="국내 1분봉 적재 현황(날짜 범위·종목 수·결측률). KIS 호출 없음")
     a = ap.parse_args(argv)
@@ -177,6 +179,19 @@ def main(argv=None) -> int:
             rows += load_minute(data_root(), s, a.start, a.end, sess)
         write_csv(out, ["date", "symbol", "time", "session", "open", "high", "low", "close", "volume", "value", "cum_value"], rows)
         print(f"{len(rows)}행 → {out}")
+        return 0
+
+    if a.cmd == "minute-reconcile":
+        from stockking_data.minute_reconcile import reconcile_day
+        root = data_root()
+        r = reconcile_day(root, a.date.isoformat())
+        f = root / "clean" / "minute_kr_rt" / f"date={a.date.isoformat()}" / "_reconcile.json"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(r, ensure_ascii=False, indent=2), encoding="utf-8")
+        t = r["totals"]
+        print(f"{r['date']}: rt 종목 {r['symbols']}, REST 봉 {t['bars_rest']}, rt 누락 {t['rt_missing']}, rt 초과 {t['rt_extra']}, "
+              f"가격 불일치 {t['price_diff']}, 거래량 불일치(>1%) {t['volume_diff']}, 일치율 {r['match_rate_pct']}%")
+        print(f"상세: {f}")
         return 0
 
     if a.cmd == "live-quotes-selftest":
