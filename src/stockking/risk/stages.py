@@ -133,7 +133,11 @@ def account_equity(bal: dict) -> int:
 def capital_error(account_total_equity: int, capital: int | None = None) -> str | None:
     """D-044 매수 전 검사: 운용 금액이 계좌 **총자산(예수금+보유 평가액)**보다 크면 오류.
     총괄 결정(11/30): 매도·청산에는 적용하지 않는다(호출하는 쪽이 매수일 때만 부름). 주문 금액이 주문 가능 현금을
-    넘는지는 관문 INSUFFICIENT_CASH 가 따로 본다. 11/30 실측: 매수 뒤 예수금만 비교해 T2 매도까지 막혔음."""
+    넘는지는 관문 INSUFFICIENT_CASH(주문 금액+예상 수수료)가 따로 본다. 11/30 실측: 매수 뒤 예수금만 비교해 T2 매도까지 막혔음.
+    리스크실 ③(11/30): auto 는 고정 시점(첫 connect_check 에서 그때 주문 가능 금액으로 고정)에만 맞춰지고 그 뒤로는
+    검사하지 않는다(손익 변동은 손실 한도·킬스위치 담당). 숫자로 지정한 운용 금액만 신규 매수 때 총자산과 비교(여유 없음)."""
+    if capital is None and _auto_requested():
+        return None
     capital = capital or operating_capital()
     if capital > account_total_equity:
         return (f"운용 금액 {capital:,}원 > 모의 계좌 총자산 {account_total_equity:,}원(예수금+평가액) — "

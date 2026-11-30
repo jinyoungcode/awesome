@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import threading
 from collections import deque
@@ -34,7 +35,8 @@ class RiskLimits:
     # 리스크관리실(2026-11-25): 수수료로 평가금이 줄어 목표 110%(=22%) 주문이 22.0x%가 되는 경계 → 22.1%까지 허용
     position_weight_tolerance: float = 0.001
     max_open_positions: int = 5             # 최대 동시 보유 종목 수
-    max_order_value: int = 2_000_000        # 1회 주문 최대 금액(원)
+    max_order_value: int = 2_000_000        # 1회 주문 최대 금액(원) — limits_for 가 단계별 값으로 바꿈
+    buy_fee_rate: float = 0.0015            # 미수 방지 현금 검사용 예상 매수 수수료(D-045 COST_MODEL v0.2.4 국내 0.15%)
     max_orders_per_minute: int = 10         # 폭주 방지(무한루프 주문 차단)
     price_band_pct: float = 0.30            # 국내: 기준가 대비 ±30%(가격제한폭) 밖 지정가 거부
     us_price_band_pct: float | None = None  # 미국: 가격제한폭 없음 → 기본 검사 생략(값을 주면 적용)
@@ -235,9 +237,11 @@ class RiskGate:
             # 6. 1회 주문 금액 (limits_for: 단계 주문 목표 × 110%, 실전 절대 상한). 1주 예외는 8번 비중 30.1% 로 대신
             if order_value > L.max_order_value and not (order.sizing_exception and order.order_target):
                 reasons.append(f"ORDER_VALUE: {order_value:,}원 > {L.max_order_value:,}원")
-            # 7. 현금 (미수 금지)
-            if order_value > account.cash:
-                reasons.append(f"INSUFFICIENT_CASH: {order_value:,}원 > 예수금 {account.cash:,}원")
+            # 7. 현금 (미수 금지) — 주문 금액 + 예상 매수 수수료 ≤ 주문 가능 현금 (리스크실 11/30)
+            fee = math.ceil(order_value * L.buy_fee_rate)
+            if order_value + fee > account.cash:
+                reasons.append(f"INSUFFICIENT_CASH: 주문 {order_value:,}원 + 예상 수수료 {fee:,}원 > "
+                               f"주문 가능 현금 {account.cash:,}원")
             # 8. 종목 비중 (주문 후 기준)
             held = account.positions.get(order.symbol)
             held_value = held.quantity * ref if held else 0
