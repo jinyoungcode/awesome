@@ -156,7 +156,26 @@ def main(argv=None) -> int:
     tc = sub.add_parser("tech-candidates", help="D-027 점검 주문 후보만 다시 만들기 (입력 폴더 _cache 사용, KIS 호출 없음)")
     tc.add_argument("--inputs", required=True, help="s02-inputs 출력 폴더 (예: ...\\s02_inputs\\2026-11-27)")
     tc.add_argument("--capital", type=int, default=None, help="운용 금액. 기본: STOCKKING_OPERATING_CAPITAL(숫자/auto)")
+    sub.add_parser("minute-status", help="국내 1분봉 적재 현황(날짜 범위·종목 수·결측률). KIS 호출 없음")
     a = ap.parse_args(argv)
+
+    if a.cmd == "minute-status":
+        from stockking_data.minute_status import scan
+        root = data_root()
+        r = scan(root)
+        (root / "minute_status.json").write_text(json.dumps(r, ensure_ascii=False, indent=2), encoding="utf-8")
+        if not r["days"]:
+            print(f"분봉 적재 기록이 없습니다: {root / 'clean' / 'minute_kr'} (등록 종목 {r['registry_symbols']}개)")
+            return 0
+        print(f"기간 {r['first']} ~ {r['last']}, 거래일 {r['trading_days']}일, 휴장 {len(r['holidays'])}일, "
+              f"빠진 평일 {len(r['missing_weekdays'])}일, 등록 종목 {r['registry_symbols']}개, 결측률 {r['missing_rate_pct']}%")
+        if r["missing_weekdays"]:
+            print(f"  빠진 평일(앞 20개): {', '.join(r['missing_weekdays'][:20])}")
+        for x in r["days"][-10:]:
+            print(f"  {x['date']}: 대상 {x['target']} / 파일 {x['files']} / 빈 종목 {x['empty']} / 부족 {x['short']} / "
+                  f"종목당 봉 중앙값 {x['median_bars']}{'' if x['complete'] else ' [미완료]'}")
+        print(f"상세: {root / 'minute_status.json'}")
+        return 0
 
     if a.cmd == "tech-candidates":
         capital, src = (a.capital, "--capital") if a.capital else resolve_capital(repo_root=REPO)

@@ -511,3 +511,14 @@ def test_seibro_distribution_isin_and_utf8sig(tmp_path):
     tr = tmp_path / "tr.csv"
     tr.write_text("일자,종가,대비,등락률,시가,고가,저가\n2026/11/27,1018.57,1,0.1,1010,1020,1005\n", encoding="utf-8-sig")
     assert read_krx_index_ohlc(tr)[0] == {"date": "2026-11-27", "open": 1010.0, "high": 1020.0, "low": 1005.0, "close": 1018.57}
+
+
+def test_minute_status_scan(tmp_path):
+    from stockking_data.minute_status import scan
+    q = KisQuotes(FakeClient(), log=lambda *_: None)
+    minute_job.collect_day(q, tmp_path, T, ["005930", "000660"], log=lambda *_: None)
+    minute_job.collect_day(q, tmp_path, date(2026, 11, 20), ["005930", "000660", "035420"], log=lambda *_: None)  # 휴장
+    r = scan(tmp_path)
+    assert r["trading_days"] == 1 and r["holidays"] == ["2026-11-20"]
+    assert r["days"][0]["files"] == 2 and r["days"][0]["median_bars"] == 391 and r["missing_rate_pct"] == 0.0
+    assert r["missing_weekdays"] == ["2026-11-23", "2026-11-24"]
