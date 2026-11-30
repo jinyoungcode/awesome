@@ -26,7 +26,8 @@ def within_band(order_value: int, target: int, band: tuple[float, float] = ORDER
     return target > 0 and order_value * 100 >= target * round(lo * 100) and order_value * 100 <= target * round(hi * 100)
 
 
-def shares_for_target(price: int, target: int, band: tuple[float, float] = ORDER_BAND) -> int | None:
+def shares_for_target(price: int, target: int, band: tuple[float, float] = ORDER_BAND,
+                      max_value: int | None = None) -> int | None:
     """목표 금액에 가장 가까우면서 허용 범위 안에 드는 정수 주식 수. 불가능하면 None.
 
     예) 목표 20,000원: 가격 7,000원 → 3주(21,000원, 105%) / 가격 30,000원 → None(1주가 150%)
@@ -34,7 +35,15 @@ def shares_for_target(price: int, target: int, band: tuple[float, float] = ORDER
     if price <= 0 or target <= 0:
         return None
     candidates = [q for q in (math.floor(target / price), math.ceil(target / price)) if q >= 1]
-    valid = [q for q in candidates if within_band(q * price, target, band)]
+    valid = [q for q in candidates if within_band(q * price, target, band)
+             and (max_value is None or q * price <= max_value)]   # 관문 1회 주문 상한도 함께 만족 (11/30 실측)
     if not valid:
         return None
     return min(valid, key=lambda q: (abs(q * price - target), q))
+
+
+def order_value_cap(limits, equity: int, held_value: int = 0) -> int:
+    """관문이 허용하는 1건 최대 주문 금액: 1회 주문 상한(max_order_value)과 종목 비중 한도(22%+허용오차) 중 작은 값.
+    수량 계산이 관문 상한을 넘는 수량을 고르지 않게 한다(11/30 실측: 11주 2,032,800원 > 200만 원 거부)."""
+    weight_cap = math.floor(equity * (limits.max_position_weight + limits.position_weight_tolerance)) - held_value
+    return max(0, min(limits.max_order_value, weight_cap))

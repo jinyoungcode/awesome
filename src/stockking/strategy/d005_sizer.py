@@ -26,11 +26,15 @@ class SizingDecision:
 
 
 def d005_size(price: int, stop_ref: float, starting_cash: int, realized_net_pnl: int, total_equity: int,
-              over_exception_holdings: int) -> SizingDecision:
+              over_exception_holdings: int, max_value: int | None = None) -> SizingDecision:
+    """max_value: 관문 1건 상한(sizing.order_value_cap). 범위 안 수량 중 이 금액 이하만 고른다."""
     from ..sizing import shares_for_target
 
     target = math.floor((starting_cash + realized_net_pnl) / SLOTS)
-    q = shares_for_target(price, target)
+    q = shares_for_target(price, target, max_value=max_value)
+    if q is None and max_value is not None and shares_for_target(price, target) is not None:
+        # 범위 안 수량은 있지만 전부 관문 상한 초과 → 1주 예외로 넘기지 않고 이번 주문은 건너뜀
+        return SizingDecision(None, "", f"목표 범위 수량이 모두 관문 상한 {max_value:,}원 초과")
     risk_cap = total_equity * MAX_TRADE_LOSS_PCT
     if q is not None:
         if (price - stop_ref) * q > risk_cap:

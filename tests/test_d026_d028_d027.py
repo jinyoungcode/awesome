@@ -354,3 +354,37 @@ def test_t1_ignores_in_band_column_uses_own_sizing(tmp_path):
     with pytest.raises(ValueError, match="목표의 20%"):      # 수량으로 못 맞추는 고가 종목은 안내와 함께 거부
         tech_orders.run_scenario("T1", FakeKis(price=21_000), Journal(), "000660", "op", [],
                                  mode=TradingMode.PAPER, dry_run=True)
+
+
+def test_sizing_respects_gate_order_value_cap():
+    """11/30 실측: 005930 184,800원·목표 200만 원 → 11주(2,032,800원)는 관문 1회 상한 200만 원 초과 → 10주(92.4%)."""
+    from stockking.risk import RiskLimits
+    from stockking.sizing import order_value_cap, shares_for_target
+    assert shares_for_target(184_800, 2_000_000) == 11
+    assert shares_for_target(184_800, 2_000_000, max_value=2_000_000) == 10
+    L = RiskLimits()
+    assert order_value_cap(L, 10_000_000) == 2_000_000                     # 상한 200만 < 비중 22.1% 221만
+    assert order_value_cap(L, 5_000_000) == 1_105_000                      # 비중 한도가 더 작으면 그쪽
+    assert shares_for_target(700_000, 2_000_000, max_value=2_000_000) is None   # 3주 210만 > 상한, 2주 140만 < 90%
+
+
+def test_d005_size_skips_instead_of_one_share_when_cap_blocks():
+    from stockking.strategy.d005_sizer import d005_size
+    d = d005_size(700_000, 650_000, 10_000_000, 0, 10_000_000, 0, max_value=2_000_000)
+    assert d.qty is None and "관문 상한" in d.reason          # 1주 예외로 새지 않음
+    assert d005_size(184_800, 180_000, 10_000_000, 0, 10_000_000, 0, max_value=2_000_000).qty == 10
+
+
+def test_t1_qty_fits_gate_cap_with_auto_capital(monkeypatch, tmp_path):
+    import json
+    f = tmp_path / "cap.json"
+    f.write_text(json.dumps({"capital": 10_000_000}), encoding="utf-8")
+    monkeypatch.setenv("STOCKKING_OPERATING_CAPITAL", "auto")
+    monkeypatch.setenv("STOCKKING_AUTO_CAPITAL_FILE", str(f))
+
+    class K(FakeKis):
+        def inquire_balance(self):
+            return {"cash": 10_000_000, "cash_d2": 10_000_000, "total_equity": 10_000_000, "positions": {}}
+    msg = tech_orders.run_scenario("T1", K(price=184_800), Journal(), "005930", "op", [],
+                                   mode=TradingMode.PAPER, dry_run=True)
+    assert "10주" in msg and "관문 통과" in msg
