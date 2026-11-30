@@ -171,3 +171,80 @@ def append_csv(path: Path, fields: list[str], rows: list[dict]) -> None:
         if new:
             w.writeheader()
         w.writerows(rows)
+
+
+# ---------- 실측 비용 확정 (총괄 11/30: 추정 수수료 → 실제 수수료·제세금) ----------
+@dataclass
+class ActualCosts:
+    trades: list[dict]          # 수수료를 실측으로 바꾼 trades 행
+    est_cost: int               # 추정 수수료+세금 합계
+    actual_cost: int            # 실측 수수료+세금 합계
+    actual_commission: int
+    sell_tax: int
+    method: str                 # cash_delta | broker_fees_today
+
+    @property
+    def fee_estimate_diff(self) -> int:
+        """추정 − 실측 (양수 = 추정이 더 큼)."""
+        return self.est_cost - self.actual_cost
+
+
+def apply_actual_costs(trades: list[dict], open_cash_d2: int, close_cash_d2: int,
+                       broker_fees_today: int | None = None, fee_slack_krw: int = 10) -> tuple[ActualCosts | None, str]:
+    """D+2 예수금 변동으로 하루 실제 비용을 역산해 trades 의 수수료를 확정한다. 실패하면 (None, 이유).
+
+    실제 비용 = 시작 D+2 예수금 + 매도 대금 − 매수 대금 − 마감 D+2 예수금
+    거래세는 법정 세율(추정과 같음, 원 미만 절사)로 두고, 나머지를 수수료로 보아 체결 금액 비례로 나눈다.
+    원인 불명 차이를 비용으로 덮지 않도록 다음은 거부(FAIL 유지):
+    - 수수료가 0 미만이거나 추정 수수료(0.15%) + 10원을 넘음 → 비용이 아닌 다른 차이(누락 체결 등)
+    - 증권사가 준 당일 제비용(thdt_tlex_amt)이 있는데 역산값과 다름
+    """
+    if not trades:
+        return None, "체결 없음"
+    gross_flow = sum(int(t["gross_amount"]) * (1 if t["side"] == "SELL" else -1) for t in trades)
+    actual = int(open_cash_d2) + gross_flow - int(close_cash_d2)
+    est = sum(int(t["commission"]) + int(t["sell_tax"]) for t in trades)
+    est_comm = sum(int(t["commission"]) for t in trades)
+    tax = sum(int(t["sell_tax"]) for t in trades)
+    fee = actual - tax
+    if broker_fees_today is not None and int(broker_fees_today) != actual:
+        return None, f"증권사 당일 제비용 {int(broker_fees_today):,}원 ≠ 예수금 변동 역산 {actual:,}원"
+    if fee < 0 or fee > est_comm + fee_slack_krw:
+        return None, (f"역산 수수료 {fee:,}원이 범위(0~추정 {est_comm:,}원+{fee_slack_krw}원) 밖 — "
+                      "수수료가 아닌 차이(누락 체결 등) 가능성")
+    total_gross = sum(int(t["gross_amount"]) for t in trades) or 1
+    alloc = [fee * int(t["gross_amount"]) // total_gross for t in trades]
+    big = max(range(len(trades)), key=lambda i: int(trades[i]["gross_amount"]))
+    alloc[big] += fee - sum(alloc)
+    out = []
+    for t, c in zip(trades, alloc):
+        n = dict(t)
+        gross, tx = int(t["gross_amount"]), int(t["sell_tax"])
+        n["commission"] = c
+        n["net_amount"] = n["net_amount_krw"] = (gross - c - tx) if t["side"] == "SELL" else -(gross + c)
+        n["note"] = (f"수수료 실측(D+2 예수금 변동 일 합계를 금액 비례 배분, 추정 {int(t['commission']):,}원)"
+                     + (" · 거래세 법정세율" if t["side"] == "SELL" else ""))
+        out.append(n)
+    return ActualCosts(out, est, actual, fee, tax,
+                       "broker_fees_today" if broker_fees_today is not None else "cash_delta"), ""
+
+
+def read_csv_rows(path: Path, date_field: str, day: str) -> list[dict]:
+    if not path.exists():
+        return []
+    with path.open(encoding="utf-8", newline="") as fh:
+        return [r for r in csv.DictReader(fh) if r.get(date_field) == day]
+
+
+def replace_csv_rows(path: Path, fields: list[str], date_field: str, day: str, rows: list[dict]) -> None:
+    """같은 날짜 행을 지우고 새 행으로 바꾼다(재마감용). 다른 날짜 행은 그대로."""
+    keep = []
+    if path.exists():
+        with path.open(encoding="utf-8", newline="") as fh:
+            keep = [r for r in csv.DictReader(fh) if r.get(date_field) != day]
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(keep + rows)
+    tmp.replace(path)
