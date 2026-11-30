@@ -340,17 +340,23 @@ def exclusion_counts(verdicts: list[Verdict]) -> dict[str, int]:
 
 
 def krx_bar_from_minutes(rows: list[dict]) -> dict | None:
-    """KRX 1분봉(정규장 연속매매 + 장 마감 동시호가)으로 그날 공식 일봉을 다시 만든다.
-    종가 = 동시호가 봉 종가(없으면 마지막 연속매매 봉), 거래대금 = 그 봉의 누적 거래대금."""
+    """KRX 1분봉으로 그날 확정 일봉을 다시 만든다 (12/1 실측으로 규칙 확정).
+    - 가격(시·고·저·종): 정규장 연속매매 + 장 마감 동시호가 봉. 종가 = 동시호가 봉 종가(없으면 마지막 연속매매 봉)
+    - 거래량·거래대금: **시간외 봉까지 포함**(KIS 확정 일봉의 과거 행이 시간외 포함 값이라 같은 기준으로 맞춤).
+      거래대금 = 마지막 봉의 누적 거래대금."""
     from .minute_loader import session_of
-    rs = sorted((r for r in rows if session_of(r["time"]) in ("CONTINUOUS", "CLOSE_AUCTION")), key=lambda r: r["time"])
+    allr = sorted(rows, key=lambda r: r["time"])
+    rs = [r for r in allr if session_of(r["time"]) in ("CONTINUOUS", "CLOSE_AUCTION")]
     if not rs:
         return None
-    last = rs[-1]
+    last_px = rs[-1]
+    last_any = allr[-1]
+    cum = str(last_any.get("cum_value", "")).strip()
     return {"open": int(rs[0]["open"]), "high": max(int(r["high"]) for r in rs), "low": min(int(r["low"]) for r in rs),
-            "close": int(last["close"]), "volume": sum(int(r["volume"]) for r in rs),
-            "value": int(last["cum_value"]) if str(last.get("cum_value", "")).strip() else None,
-            "close_session": session_of(last["time"])}
+            "close": int(last_px["close"]),
+            "volume": sum(int(r["volume"]) for r in allr if session_of(r["time"]) != "PRE_OPEN"),
+            "value": int(cum) if cum else None,
+            "close_session": session_of(last_px["time"])}
 
 
 def fix_t_row(q, minute_root: Path, symbol: str, T: date, bars: list[dict], t_check: dict, log=print) -> list[dict]:

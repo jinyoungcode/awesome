@@ -587,7 +587,8 @@ def test_t_row_fixed_from_krx_minutes(tmp_path):
     assert m["t_row_check"]["checked"] == 1 and m["t_row_check"]["replaced"] == 1
     bars = {(r["date"], r["symbol"]): r for r in csv.DictReader((tmp_path / "out/bars.csv").open())}
     t = bars[(T.isoformat(), "005930")]
-    assert (t["open"], t["high"], t["low"], t["close"], t["volume"], t["value"]) == ("50000", "50500", "49800", "50400", "3500", "175800000")
+    # 가격은 정규장+동시호가, 거래량·대금은 시간외(16:00)까지 포함 (KIS 확정 일봉 기준과 맞춤)
+    assert (t["open"], t["high"], t["low"], t["close"], t["volume"], t["value"]) == ("50000", "50500", "49800", "50400", "3510", "176300000")
     assert any(w.startswith("T_ROW_FIXED") for w in m["warnings"])
     # 과거 행은 그대로
     prev = sorted(k for k in bars if k[1] == "005930")[-2]
