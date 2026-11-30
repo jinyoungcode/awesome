@@ -33,6 +33,9 @@ def test_estimate_gives_pc_numbers_then_actual_closes_to_zero():
     assert (a.actual_cost, a.sell_tax, a.actual_commission) == (4_445, 3_897, 548)
     assert a.est_cost == 9_750 and a.fee_estimate_diff == 5_305
     assert sum(x["commission"] for x in a.trades) == 548 and all("실측" in x["note"] for x in a.trades)
+    # 회계팀 기준: 건별 원 미만 절사 — 한 요율(≈0.01406%)로 매수 274 + 매도 274 = 548
+    assert [x["commission"] for x in a.trades] == [274, 274] and a.rounding == "per_leg_floor"
+    assert 0.0001405 < a.observed_rate < 0.0001408 and "건별 원 미만 절사" in a.trades[0]["note"]
     r2 = reconcile({"cash_d2": OPEN, "qty": {}}, a.trades, {"cash_d2": BROKER_CLOSE, "details": {}, "total_equity": 0})
     assert r2.diff_krw == 0 and r2.status == "OK"
 
@@ -69,6 +72,8 @@ def test_recompute_past_day_resolves_and_report_shows_resolved(monkeypatch):
     assert rec["recon_status"] == "RESOLVED" and rec["diff_krw"] == 0 and rec["original_diff_krw"] == 5_305
     assert rec["fee_estimate_diff"] == 5_305 and rec["actual_cost_krw"] == 4_445 and rec["est_cost_krw"] == 9_750
     assert rec["resolution"].startswith("첫 체결일 수수료 추정 차이 5,305원 → 실측 후 0원")
+    assert [(x["side"], x["commission"]) for x in rec["commission_by_trade"]] == [("BUY", 274), ("SELL", 274)]
+    assert rec["fee_rounding"] == "per_leg_floor"
     rows = (d / "trades.csv").read_text(encoding="utf-8").splitlines()
     assert len(rows) == 3                                            # 헤더 + 2건 (중복 추가 없이 교체)
     c1 = build_report([], [], RecoveryReport(), [rec], [])[0]
@@ -105,3 +110,34 @@ def test_normal_close_records_estimate_and_actual(monkeypatch):
     assert ledger_close.main(["--close", "--date", "20261130"]) == 0
     rec = json.loads(Path("var/reconcile/ledger_20261130.json").read_text(encoding="utf-8"))
     assert rec["recon_status"] == "OK" and rec["cost_source"] == "actual" and rec["fee_estimate_diff"] == 5_305
+
+
+def test_per_leg_floor_rate_and_proportional_fallback():
+    from stockking.ledger import per_leg_floor_rate
+    assert per_leg_floor_rate([100, 100], 1) is None                 # 두 건 같은 금액 → 합계는 짝수만 가능
+    assert per_leg_floor_rate([100, 100], 2) is not None
+    t = [{"side": "BUY", "gross_amount": 100, "commission": 1, "sell_tax": 0, "qty": 1, "ticker": "A",
+          "net_amount": -101, "net_amount_krw": -101, "book": "AUTO", "order_id": "1"},
+         {"side": "BUY", "gross_amount": 100, "commission": 1, "sell_tax": 0, "qty": 1, "ticker": "B",
+          "net_amount": -101, "net_amount_krw": -101, "book": "AUTO", "order_id": "2"}]
+    a, _ = apply_actual_costs(t, 1_000, 1_000 - 200 - 1)             # 실측 수수료 1원 → 건별 절사로 불가
+    assert a.rounding == "proportional" and sum(x["commission"] for x in a.trades) == 1
+    assert "금액 비례" in a.trades[0]["note"]
+
+
+def test_recompute_upgrades_old_proportional_split(monkeypatch):
+    """11/30 은 PC 가 예전 방식(금액 비례 275/273)으로 재마감해 둠 → 다시 실행하면 건별 절사 274/274, 원래 추정·차이 유지."""
+    d = _write_1130_files()
+    assert ledger_close.main(["--close", "--date", "20261130", "--recompute-actual-costs"]) == 0
+    p = Path("var/reconcile/ledger_20261130.json")
+    rec = json.loads(p.read_text(encoding="utf-8"))
+    rec.pop("fee_rounding")                                          # 예전 재마감 결과처럼 만듦
+    rows = (d / "trades.csv").read_text(encoding="utf-8").replace(",274,0,", ",275,0,").replace(",274,3897,", ",273,3897,")
+    assert ",275,0," in rows and ",273,3897," in rows
+    (d / "trades.csv").write_text(rows, encoding="utf-8")
+    p.write_text(json.dumps(rec), encoding="utf-8")
+    assert ledger_close.main(["--close", "--date", "20261130", "--recompute-actual-costs"]) == 0
+    rec = json.loads(p.read_text(encoding="utf-8"))
+    assert [x["commission"] for x in rec["commission_by_trade"]] == [274, 274]
+    assert rec["est_cost_krw"] == 9_750 and rec["fee_estimate_diff"] == 5_305 and rec["original_diff_krw"] == 5_305
+    assert rec["resolution"].startswith("첫 체결일 수수료 추정 차이 5,305원 → 실측 후 0원")

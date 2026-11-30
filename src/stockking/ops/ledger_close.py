@@ -115,7 +115,12 @@ def _cost_fields(actual: ActualCosts | None, why: str, trades: list[dict]) -> di
     if actual:
         return {"cost_source": "actual", "cost_method": actual.method, "est_cost_krw": actual.est_cost,
                 "actual_cost_krw": actual.actual_cost, "actual_commission_krw": actual.actual_commission,
-                "sell_tax_krw": actual.sell_tax, "fee_estimate_diff": actual.fee_estimate_diff}
+                "sell_tax_krw": actual.sell_tax, "fee_estimate_diff": actual.fee_estimate_diff,
+                "fee_rounding": actual.rounding, "observed_commission_rate": actual.observed_rate,
+                # 회계팀 요청(11/30): 매수·매도 건별 실측 수수료를 따로 기록
+                "commission_by_trade": [{"order_id": t["order_id"], "side": t["side"], "gross": t["gross_amount"],
+                                         "commission": t["commission"], "sell_tax": t["sell_tax"]}
+                                        for t in actual.trades]}
     return {"cost_source": "estimate" if trades else "none", "actual_cost_error": why}
 
 
@@ -141,13 +146,17 @@ def recompute(ymd: str, day: date, d: Path, state_path: Path) -> int:
         for k in ("qty", "price", "gross_amount", "commission", "sell_tax", "net_amount", "net_amount_krw"):
             t[k] = int(float(t[k] or 0))
     cl = Checklist(f"장부 재마감(실측 비용) {ymd}")
-    if rec.get("recon_status") in ("OK", "RESOLVED") and rec.get("cost_source") == "actual":
+    if rec.get("recon_status") in ("OK", "RESOLVED") and rec.get("cost_source") == "actual" \
+            and rec.get("fee_rounding") == "per_leg_floor":   # 예전(금액 비례) 재마감분은 건별 절사로 다시 계산
         cl.check("이미 실측 확정됨", True, rec.get("resolution", ""))
         return cl.finish()
     if rec.get("qty_diffs"):
         cl.check("보유 수량 일치", False, f"수량 차이 {rec['qty_diffs']} — 비용으로 해결할 수 없음(C1 FAIL 유지)")
         return cl.finish()
     actual, why = apply_actual_costs(trades, open_state["cash_d2"], rec["cash_broker"])
+    if actual and rec.get("est_cost_krw") is not None:   # 이미 실측으로 바뀐 trades 를 다시 계산할 때도 원래 추정값 유지
+        from dataclasses import replace as _replace
+        actual = _replace(actual, est_cost=int(rec["est_cost_krw"]))
     if not actual:
         cl.check("실측 비용으로 현금 차이 설명", False, why or "체결 없음")
         return cl.finish()
@@ -164,9 +173,10 @@ def recompute(ymd: str, day: date, d: Path, state_path: Path) -> int:
     if daily:
         replace_csv_rows(d / "daily_pnl.csv", DAILY_FIELDS, "date", iso, daily)
     first_fill = not _has_earlier_fills(d / "trades.csv", iso)
-    resolution = (f"{'첫 체결일 ' if first_fill else ''}수수료 추정 차이 {rec.get('diff_krw', 0):,}원 → "
+    original_diff = rec.get("original_diff_krw", rec.get("diff_krw", 0))
+    resolution = (f"{'첫 체결일 ' if first_fill else ''}수수료 추정 차이 {original_diff:,}원 → "
                   f"실측 후 {diff_after:,}원 (fee_estimate_diff {actual.fee_estimate_diff:,}원)")
-    rec.update({"recon_status": "RESOLVED" if diff_after == 0 else "DIFF", "original_diff_krw": rec.get("diff_krw"),
+    rec.update({"recon_status": "RESOLVED" if diff_after == 0 else "DIFF", "original_diff_krw": original_diff,
                 "diff_krw": diff_after, "cash_expected": expected, "resolution": resolution,
                 "recomputed_at": datetime.now().isoformat(timespec="seconds"),
                 **_cost_fields(actual, "", actual.trades)})

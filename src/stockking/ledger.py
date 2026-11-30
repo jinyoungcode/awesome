@@ -182,6 +182,8 @@ class ActualCosts:
     actual_commission: int
     sell_tax: int
     method: str                 # cash_delta | broker_fees_today
+    rounding: str = ""          # per_leg_floor(건별 원 미만 절사) | proportional(금액 비례)
+    observed_rate: float | None = None   # 건별 절사로 합계를 맞춘 요율
 
     @property
     def fee_estimate_diff(self) -> int:
@@ -212,21 +214,51 @@ def apply_actual_costs(trades: list[dict], open_cash_d2: int, close_cash_d2: int
     if fee < 0 or fee > est_comm + fee_slack_krw:
         return None, (f"역산 수수료 {fee:,}원이 범위(0~추정 {est_comm:,}원+{fee_slack_krw}원) 밖 — "
                       "수수료가 아닌 차이(누락 체결 등) 가능성")
-    total_gross = sum(int(t["gross_amount"]) for t in trades) or 1
-    alloc = [fee * int(t["gross_amount"]) // total_gross for t in trades]
-    big = max(range(len(trades)), key=lambda i: int(trades[i]["gross_amount"]))
-    alloc[big] += fee - sum(alloc)
+    grosses = [int(t["gross_amount"]) for t in trades]
+    rate = per_leg_floor_rate(grosses, fee)
+    if rate is not None:     # 회계팀 기준(11/30): 증권사처럼 건별 원 미만 절사 — 한 요율로 합계가 정확히 맞을 때
+        alloc = [math.floor(g * rate) for g in grosses]
+        how = f"건별 원 미만 절사, 관측 요율 {float(rate) * 100:.5f}%"
+    else:                    # 한 요율로 맞출 수 없으면(건별 최소수수료 등) 금액 비례 배분 — 회계팀 확인 대상
+        total_gross = sum(grosses) or 1
+        alloc = [fee * g // total_gross for g in grosses]
+        big = max(range(len(trades)), key=lambda i: grosses[i])
+        alloc[big] += fee - sum(alloc)
+        how = "건별 절사로 합계를 맞출 요율 없음 → 금액 비례 배분(회계팀 확인 필요)"
     out = []
     for t, c in zip(trades, alloc):
         n = dict(t)
         gross, tx = int(t["gross_amount"]), int(t["sell_tax"])
         n["commission"] = c
         n["net_amount"] = n["net_amount_krw"] = (gross - c - tx) if t["side"] == "SELL" else -(gross + c)
-        n["note"] = (f"수수료 실측(D+2 예수금 변동 일 합계를 금액 비례 배분, 추정 {int(t['commission']):,}원)"
+        n["note"] = (f"수수료 실측 {c:,}원(D+2 예수금 변동 일 합계, {how}, 추정 {int(t['commission']):,}원)"
                      + (" · 거래세 법정세율" if t["side"] == "SELL" else ""))
         out.append(n)
     return ActualCosts(out, est, actual, fee, tax,
-                       "broker_fees_today" if broker_fees_today is not None else "cash_delta"), ""
+                       "broker_fees_today" if broker_fees_today is not None else "cash_delta",
+                       "per_leg_floor" if rate is not None else "proportional",
+                       float(rate) if rate is not None else None), ""
+
+
+def per_leg_floor_rate(grosses: list[int], total_fee: int):
+    """Σ floor(체결금액_i × r) == total_fee 인 가장 작은 요율 r (Fraction). 없으면 None.
+    합계는 r 에 대해 계단식으로 늘므로, 계단이 바뀌는 점(k / 체결금액_i) 중에서 찾는다."""
+    from fractions import Fraction
+    gs = [g for g in grosses if g > 0]
+    if not gs or total_fee < 0:
+        return None
+    if total_fee == 0:
+        return Fraction(0)
+    total = sum(gs)
+    cands = set()
+    for g in gs:
+        k0 = total_fee * g // total
+        for k in range(max(0, k0 - len(gs) - 1), k0 + len(gs) + 2):
+            cands.add(Fraction(k, g))
+    for r in sorted(cands):
+        if sum(math.floor(g * r) for g in gs) == total_fee:
+            return r
+    return None
 
 
 def read_csv_rows(path: Path, date_field: str, day: str) -> list[dict]:
