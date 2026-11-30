@@ -1,6 +1,6 @@
-# 국내 데이트레이딩(분봉) — 장중 러너·분봉 백테스트 설계 v0.1 (D-007, D-054)
+# 국내 데이트레이딩(분봉) — 장중 러너·분봉 백테스트 설계 v0.2 (D-007, D-054)
 
-> 작성: 프로그램 생성팀 / 2026-11-30 · 1차 기한 12/2 17:00(설계)
+> 작성: 프로그램 생성팀 / 2026-11-30 · v0.1 총괄(리스크실) 승인, 결정 6건 반영 → v0.2(§8). P0 는 12/3 부터
 > 근거: D-007·D-054(국내 데이트레이딩 최우선), D-028(손실 한도), D-049(계좌 프로필), `teams/04-trading/DAYTRADING_REVIEW.md`(운영 규칙·C1~C5·U1~U7), `EVALUATION.md` §3.5(GD1~GD9)
 > **모의(paper) 전용입니다.** 실계좌 코드는 계속 잠금(`LIVE_TRADING_APPROVED=False`)입니다. D 시리즈 전략은 라우터가 실계좌 주문을 거부합니다(`PAPER_ONLY_STRATEGIES`, D-049 1단계). 12/2 모의 마감과 일정이 겹치면 모의 일정을 먼저 합니다.
 
@@ -136,3 +136,23 @@ class IntradayStrategy(Protocol):
    - (c) 잠금을 '역할별'로 나누고 손실 한도 상태 파일을 공유(복잡, 비권장)
 5. **알림 확장**: 데이트레이딩 경보(DAY_HALT·DATA_STALE·15:20 잔량)를 텔레그램 범위에 넣을지. 알림 코드 자체가 D-049 2단계 승인 범위라 모의용 알림만 먼저 허용할지 정해 주세요
 6. **비용 기준**: 백테스트 채택 판정(GD2)을 계획 요율 0.15% 로 할지, 실측·실전 API 요율 확인 후 그 값으로 할지(권장: 둘 다 보고, 채택은 실전 요율 확인 후)
+
+## 8. 총괄(리스크실) 결정 반영 — v0.2 (2026-11-30)
+
+| # | 결정 | 반영 |
+|---|---|---|
+| 1 | **`websockets` 패키지 허용** (직접 구현 대신 검증된 라이브러리) | ① 코어는 그대로 표준 라이브러리이고, `pyproject` 의 선택 의존성 `intraday = ["websockets==13.1"]` 로 **버전을 고정**합니다(S02·장부 등 기존 명령은 설치 없이 동작). ② 해시 고정 설치: `requirements-intraday.txt` 에 `--hash=sha256:…` 를 적고 `pip install --require-hashes -r requirements-intraday.txt` 로 설치합니다. 대표 PC(Windows, Python 3.11+)에서 쓸 wheel 해시를 `pip download` + `pip hash` 로 만들어 커밋합니다(P0 첫 작업, 설치 가능 여부를 그때 확인해 보고). ③ **import 는 `stockking/intraday/ws.py` 한 곳만** 합니다. 다른 파일이 `websockets` 를 import 하면 실패하는 AST 테스트를 둡니다. 핑 간격·타임아웃·최대 프레임 크기는 래퍼에서 명시하고, 재접속 백오프·DATA_STALE 판정은 우리 코드가 맡습니다(§1.1) |
+| 2 | **건별 최소 보유 10분** (손절·킬·EOD 예외) | §2 `MIN_HOLD` 그대로: `X_TP`·`X_SIGNAL` 은 진입 후 10분 전 거부, `X_STOP`·`X_KILL`·`X_EOD`·`X_ADMIN` 은 항상 허용. 당일 평균 보유는 리포트에만 표시 |
+| 3 | **신규 주문 분당 10건 + 전체 요청(신규·정정·취소) 분당 20건** | 관문 `RATE_LIMIT`(신규 10/분, 기존 검사) + 주문 관리자 `REQUEST_RATE`(정정·취소 포함 20/분, 1분 슬라이딩 창). 20건에 걸리면 정정·취소도 다음 창까지 대기하되, **15:15 이후 청산·킬 청산은 대기열 맨 앞**에 둡니다(시장감시 대비 + 청산 지연 최소화) |
+| 4 | **(a) 러너가 S02 submit·cancel 까지 맡음, 점검 주문은 러너 경유** | 러너가 `var\paper\.lock` 을 장중 내내 잡고, 예약 작업으로 ① 08:45 `s02_runner submit` 과 같은 함수(`submit_plan`) ② 15:15 `cancel_open_entries` 를 **러너 프로세스 안에서** 실행합니다(같은 `OrderRouter`·관문·감사 로그). 러너가 켜져 있으면 `tech_orders`·`s02_runner submit/cancel`·`connect_check --order` CLI 는 직접 주문하지 않고 **요청 파일**(`var\paper\intraday\requests\<id>.json`, 실행자·시각 포함)을 남깁니다. 러너가 다음 분봉 처리 전에 이를 읽어 관문을 거쳐 실행하고, 결과를 `…\results\<id>.json` 에 씁니다. CLI 는 결과를 기다렸다가(최대 60초) 지금과 같은 문구로 출력합니다. 러너가 꺼져 있으면 지금처럼 직접 실행합니다(잠금으로 판별) |
+| 5 | **텔레그램 경보 포함**: DAY_HALT, DATA_STALE 5분 이상, 오류 3연속 자동 정지, 15:20 잔량 | D-052 §7.9 알림 모듈에 사건 4종을 추가합니다. 모의는 `[모의]` 표시, 중복 방지 키 `(계좌, 종류, 날짜, 대상)` 도 같습니다. **구현은 2단계 알림 코드와 함께**이고, 그 전에는 콘솔·감사 로그·경보 파일까지만 합니다 |
+| 6 | **비용: 0.15% 추정과 실측 모두 보고, 채택은 실전 요율(L_TECH 확인)** | 분봉 백테스트 리포트에 비용 시나리오 3개를 나란히 둡니다: ① 계획 0.15% ② 모의 실측(ledger json `observed_commission_rate`) ③ 실전 실측(L_TECH 4건 뒤 입력). GD2 채택 판정 칸은 ③이 들어올 때까지 '판정 보류'로 표시합니다 |
+
+### 8.1 P0 '기록만' — 자료팀 분봉과 겹치지 않게
+- **자료팀 분봉(권위 자료)**: `%USERPROFILE%\stockking-data\clean\minute_kr\date=YYYY-MM-DD\<종목>.csv.gz`. 장 마감 뒤 REST 로 적재하고, 필드는 `date,symbol,time(HH:MM:SS),open,high,low,close,volume,cum_value` 입니다. **백테스트는 이것만 입력으로 씁니다.** 러너는 이 폴더에 쓰지 않습니다.
+- **러너 실시간 기록(보조·검증용)**: 같은 데이터 루트, 같은 형식·필드로 **다른 폴더**에 씁니다.
+  - `…\raw\kis_ws_kr\date=…\<배치>.jsonl.gz`: 웹소켓 원문, 키·토큰 제외, append-only
+  - `…\clean\minute_kr_rt\date=…\<종목>.csv.gz`: 실시간으로 만든 1분봉
+  - 데이터 루트는 자료팀 설정(`STOCKKING_DATA_ROOT`, 기본 `%USERPROFILE%\stockking-data`)을 그대로 따릅니다. 자료팀 `store` 형식(`csv.gz`, `_done.txt`)과 맞춥니다.
+- **P0 검증**: 매일 장 마감 뒤 `minute_kr_rt` 와 자료팀 `minute_kr` 를 종목·분 단위로 비교해 일치율(OHLCV)과 시각 표기(분봉 time 이 구간 시작인지 끝인지)를 확인합니다. 장중 러너의 분봉 생성 규칙을 자료팀 REST 분봉 표기에 맞추는 것이 목적이고, 결과는 `…\reports\minute_rt_vs_rest_YYYYMMDD.json` 에 남깁니다.
+- P0 는 주문 코드가 없고 잠금도 잡지 않으므로, 12/3~ S02·점검 주문 일정과 동시에 돌 수 있습니다(D-049 병합 전에도 가능, 읽기·기록만).
