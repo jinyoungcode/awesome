@@ -132,7 +132,7 @@ def _has_earlier_fills(path: Path, iso: str) -> bool:
 def recompute(ymd: str, day: date, d: Path, state_path: Path) -> int:
     """과거일 재마감: 저장된 시작점(open_state)·마감 잔고(ledger_날짜.json)·trades.csv 로 비용을 실측 확정.
     성공하면 trades.csv·daily_pnl.csv 의 그날 행을 바꾸고, 대사 결과를 RESOLVED(원래 차이·사유 포함)로 기록."""
-    rec_path = Path("var/reconcile") / f"ledger_{ymd}.json"
+    rec_path = var_root() / "reconcile" / f"ledger_{ymd}.json"
     if not state_path.exists() or not rec_path.exists():
         raise RuntimeError(f"재마감 자료 없음: {state_path} / {rec_path} — 그날 --open·--close 기록이 있어야 합니다")
     open_state = json.loads(state_path.read_text(encoding="utf-8"))

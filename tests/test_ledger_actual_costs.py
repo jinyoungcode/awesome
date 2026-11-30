@@ -9,6 +9,7 @@ from stockking.ledger import TRADES_FIELDS, append_csv, apply_actual_costs, reco
 from stockking.ops import ledger_close
 from stockking.ops.paper_report import build_report
 from stockking.ops.recovery import RecoveryReport
+from stockking.paths import var_root
 
 OPEN = 10_000_000
 BROKER_CLOSE = 9_990_863        # 증권사 D+2 예수금
@@ -54,8 +55,8 @@ def _write_1130_files(qty_diffs=None):
     (d / "open_state_20261130.json").write_text(json.dumps({"date": "20261130", "cash_d2": OPEN, "qty": {}}),
                                                 encoding="utf-8")
     append_csv(d / "trades.csv", TRADES_FIELDS, _trades())
-    Path("var/reconcile").mkdir(parents=True)
-    Path("var/reconcile/ledger_20261130.json").write_text(json.dumps(
+    (var_root() / "reconcile").mkdir(parents=True)
+    (var_root() / "reconcile" / "ledger_20261130.json").write_text(json.dumps(
         {"date": "20261130", "recon_status": "DIFF", "cash_expected": 9_985_558, "cash_broker": BROKER_CLOSE,
          "qty_diffs": qty_diffs or {}, "diff_krw": 5_305}), encoding="utf-8")
     return d
@@ -65,7 +66,7 @@ def test_recompute_past_day_resolves_and_report_shows_resolved(monkeypatch):
     d = _write_1130_files()
     monkeypatch.setattr(ledger_close, "make_client", lambda a: pytest.fail("재마감은 증권사에 접속하지 않음"))
     assert ledger_close.main(["--close", "--date", "20261130", "--recompute-actual-costs"]) == 0
-    rec = json.loads(Path("var/reconcile/ledger_20261130.json").read_text(encoding="utf-8"))
+    rec = json.loads((var_root() / "reconcile" / "ledger_20261130.json").read_text(encoding="utf-8"))
     assert rec["recon_status"] == "RESOLVED" and rec["diff_krw"] == 0 and rec["original_diff_krw"] == 5_305
     assert rec["fee_estimate_diff"] == 5_305 and rec["actual_cost_krw"] == 4_445 and rec["est_cost_krw"] == 9_750
     assert rec["resolution"].startswith("첫 체결일 수수료 추정 차이 5,305원 → 실측 후 0원")
@@ -79,7 +80,7 @@ def test_recompute_past_day_resolves_and_report_shows_resolved(monkeypatch):
 def test_recompute_keeps_fail_for_qty_difference(monkeypatch):
     _write_1130_files(qty_diffs={"035420": [0, 1]})
     assert ledger_close.main(["--close", "--date", "20261130", "--recompute-actual-costs"]) == 1
-    rec = json.loads(Path("var/reconcile/ledger_20261130.json").read_text(encoding="utf-8"))
+    rec = json.loads((var_root() / "reconcile" / "ledger_20261130.json").read_text(encoding="utf-8"))
     assert rec["recon_status"] == "DIFF"
     assert build_report([], [], RecoveryReport(), [rec], [])[0][1] == "FAIL"
 
@@ -103,5 +104,5 @@ def test_normal_close_records_estimate_and_actual(monkeypatch):
         for o, c in (("0000011165", "a"), ("0000014482", "b"))] + [
         {"event": "order_request", "order": {"client_order_id": c, "strategy_id": "T_TECH"}} for c in "ab"])
     assert ledger_close.main(["--close", "--date", "20261130"]) == 0
-    rec = json.loads(Path("var/reconcile/ledger_20261130.json").read_text(encoding="utf-8"))
+    rec = json.loads((var_root() / "reconcile" / "ledger_20261130.json").read_text(encoding="utf-8"))
     assert rec["recon_status"] == "OK" and rec["cost_source"] == "actual" and rec["fee_estimate_diff"] == 5_305
