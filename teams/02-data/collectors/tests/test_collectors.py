@@ -522,3 +522,15 @@ def test_minute_status_scan(tmp_path):
     assert r["trading_days"] == 1 and r["holidays"] == ["2026-11-20"]
     assert r["days"][0]["files"] == 2 and r["days"][0]["median_bars"] == 391 and r["missing_rate_pct"] == 0.0
     assert r["missing_weekdays"] == ["2026-11-23", "2026-11-24"]
+
+
+def test_live_quotes_selftest_all_pass():
+    from stockking_data.live_quotes import selftest
+    res = selftest()
+    assert res and all(ok for _, ok in res), res
+
+
+def test_live_quotes_default_path(monkeypatch, tmp_path):
+    from stockking_data import live_quotes
+    monkeypatch.setenv("STOCKKING_LIVE_QUOTES_SECRETS_FILE", str(tmp_path / "x.env"))
+    assert live_quotes.default_live_quotes_file() == tmp_path / "x.env"

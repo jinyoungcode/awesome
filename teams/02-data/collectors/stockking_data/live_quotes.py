@@ -17,7 +17,23 @@ import urllib.request
 from pathlib import Path
 
 KIS_LIVE_BASE_URL = "https://openapi.koreainvestment.com:9443"
-LIVE_QUOTES_SECRETS_FILE = Path.home() / ".config" / "stockking" / "secrets_live_quotes.env"
+import os as _os
+
+
+def default_live_quotes_file() -> Path:
+    """실전 시세 키 파일 기본 경로 (프로그램팀 모의 키 secrets.env와 같은 폴더, 다른 파일).
+    STOCKKING_LIVE_QUOTES_SECRETS_FILE > 윈도우 %APPDATA%\\stockking\\secrets_live_quotes.env > ~/.config/stockking/...
+    (예전 안내 경로 ~/.config/stockking/secrets_live_quotes.env 에 파일이 있으면 그것도 읽는다)"""
+    if _os.environ.get("STOCKKING_LIVE_QUOTES_SECRETS_FILE"):
+        return Path(_os.environ["STOCKKING_LIVE_QUOTES_SECRETS_FILE"])
+    legacy = Path.home() / ".config" / "stockking" / "secrets_live_quotes.env"
+    if _os.name == "nt" and _os.environ.get("APPDATA"):
+        p = Path(_os.environ["APPDATA"]) / "stockking" / "secrets_live_quotes.env"
+        return p if p.exists() or not legacy.exists() else legacy
+    return legacy
+
+
+LIVE_QUOTES_SECRETS_FILE = default_live_quotes_file()
 KEY_NAME, SECRET_NAME = "KIS_LIVE_QUOTE_APP_KEY", "KIS_LIVE_QUOTE_APP_SECRET"
 
 TOKEN_PATH = "/oauth2/tokenP"
@@ -45,7 +61,7 @@ def _urllib_transport(method: str, url: str, headers: dict, body: dict) -> dict:
 def load_live_quote_keys(path: str | Path | None = None) -> tuple[str, str]:
     from stockking.config import DEFAULT_SECRETS_FILE, load_secret_file
 
-    p = Path(path or LIVE_QUOTES_SECRETS_FILE).expanduser().resolve()
+    p = Path(path or default_live_quotes_file()).expanduser().resolve()
     if p == Path(DEFAULT_SECRETS_FILE).expanduser().resolve():
         raise PermissionError("실전 시세 키는 모의 키(secrets.env)와 다른 파일에 두어야 합니다 (D-041)")
     vals = load_secret_file(p)  # 저장소 안 위치·느슨한 권한 거부는 프로그램팀 규칙 그대로
@@ -104,3 +120,41 @@ class KisLiveQuoteClient:
         if method == "GET" and body:
             url, body = f"{url}?{urllib.parse.urlencode(body)}", {}
         return self._transport(method, url, headers, body)
+
+
+def selftest() -> list[tuple[str, bool]]:
+    """네트워크 없이 '주문·잔고 거부'를 확인한다 (D-041 조건 1). 가짜 transport로 실제 전송 여부까지 본다."""
+    sent: list[tuple[str, str]] = []
+
+    def fake(method, url, headers, body):
+        sent.append((method, url))
+        if url.endswith(TOKEN_PATH):
+            return {"access_token": "t", "expires_in": 86400}
+        return {"rt_cd": "0", "output": {}}
+
+    c = KisLiveQuoteClient("k", "s", transport=fake)
+    c.min_interval_sec = 0
+    results = []
+    for name, (m, path, tr) in {
+        "국내 현금주문(order-cash) 거부": ("POST", "/uapi/domestic-stock/v1/trading/order-cash", "TTTC0012U"),
+        "정정·취소(order-rvsecncl) 거부": ("POST", "/uapi/domestic-stock/v1/trading/order-rvsecncl", "TTTC0013U"),
+        "잔고 조회(inquire-balance) 거부": ("GET", "/uapi/domestic-stock/v1/trading/inquire-balance", "TTTC8434R"),
+        "해외 주문(overseas order) 거부": ("POST", "/uapi/overseas-stock/v1/trading/order", "TTTT1002U"),
+        "허용 시세 경로라도 POST 거부": ("POST", "/uapi/domestic-stock/v1/quotations/inquire-price", "FHKST01010100"),
+    }.items():
+        n = len(sent)
+        try:
+            c._call(m, path, {"tr_id": tr}, {})
+            ok = False
+        except QuoteOnlyViolation:
+            ok = len(sent) == n
+        results.append((name, ok))
+    try:
+        c._headers("TTTC0012U")
+        results.append(("주문 TR 헤더 생성 거부", False))
+    except QuoteOnlyViolation:
+        results.append(("주문 TR 헤더 생성 거부", True))
+    results.append(("주문·취소 메서드 없음", not [x for x in dir(c) if "order" in x.lower() or "cancel" in x.lower()]))
+    c._call("GET", "/uapi/domestic-stock/v1/quotations/inquire-price", c._headers("FHKST01010100"), {"FID_INPUT_ISCD": "005930"})
+    results.append(("허용 시세 조회는 실전 도메인으로 전송", sent[-1][1].startswith(KIS_LIVE_BASE_URL + "/uapi/domestic-stock/v1/quotations/")))
+    return results

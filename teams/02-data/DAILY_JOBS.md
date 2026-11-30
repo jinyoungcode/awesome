@@ -62,18 +62,19 @@ python teams/02-data/collectors/collect.py s02-inputs --kospi200 k200.csv --kosd
 | D-041 조건 | 구현 (`collectors/stockking_data/live_quotes.py`) |
 |---|---|
 | 시세 전용 클라이언트에 주문 코드 없음 | 토큰 발급과 허용 목록 5개 시세 조회(GET)만 가능. 주문·잔고 경로는 네트워크로 나가기 전에 거부(테스트로 확인) |
-| 실전 키는 모의 키와 별도 파일 | `%USERPROFILE%\.config\stockking\secrets_live_quotes.env` 에서만 읽음. 환경변수 무시, 모의 `secrets.env`와 같은 파일이면 거부 |
+| 실전 키는 모의 키와 별도 파일 | **윈도우 `%APPDATA%\stockking\secrets_live_quotes.env`** (모의 키 `secrets.env`와 같은 폴더, 다른 파일; 11/30 경로 통일 — 예전 안내 경로 `%USERPROFILE%\.config\stockking\`에 있으면 그것도 읽음). 키 값 환경변수는 무시, 모의 `secrets.env`와 같은 파일이면 거부. 경로 지정: `STOCKKING_LIVE_QUOTES_SECRETS_FILE` |
 | 실전 주문 차단 유지 | 프로그램팀 코드(`LIVE_TRADING_APPROVED=False`, `KisPaperClient`) 변경 없음 |
 
 **설정 (실전 앱키 발급 후)**
 1. KIS Developers에서 **실전 계좌용 앱키** 발급 (자동매매 전용 계좌, D-030)
-2. `%USERPROFILE%\.config\stockking\secrets_live_quotes.env` 에 두 줄 저장 (속성 → 보안에서 본인만 읽기):
+2. `%APPDATA%\stockking\secrets_live_quotes.env` 에 두 줄 저장 (속성 → 보안에서 본인만 읽기, OneDrive 폴더 금지):
    ```
    KIS_LIVE_QUOTE_APP_KEY=실전앱키
    KIS_LIVE_QUOTE_APP_SECRET=실전시크릿
    ```
-3. 확인: `python teams\02-data\collectors\collect.py check --live-quotes`
-4. 백필: `python teams\02-data\collectors\collect.py minute-backfill --days 260 --live-quotes` → 약 260일치를 하룻밤(약 7시간 이내)에 완료 예상 ⚠ 실측 필요
+3. 거부 점검(네트워크 없음): `collect.py live-quotes-selftest` → 8개 항목 모두 [통과]
+4. 실전 연결 확인: `collect.py check --live-quotes` (삼성전자 현재가·KOSPI200 지수 조회만)
+5. 백필: `collect.py minute-backfill --days 260 --live-quotes` — **모의 키 백필이 돌고 있으면 먼저 Ctrl+C로 멈춘 뒤** 시작(같은 날짜를 동시에 쓰지 않도록). 이미 받은 날짜·종목은 건너뜀 → 약 260일치를 하룻밤(약 7시간 이내)에 완료 예상 ⚠ 실측 필요
 
 **주의**
 - S02 입력 파일 생성(`s02-inputs`)은 계속 모의 키로 돌립니다(D-041 목적은 분봉 백필).
