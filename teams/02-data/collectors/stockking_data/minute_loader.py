@@ -43,9 +43,12 @@ def load_minute(root: Path, symbol: str, start: date, end: date,
             for r in csv.DictReader(fh):
                 row = {**r, **{k: int(r[k]) for k in INT_FIELDS if r.get(k) not in (None, "")}}
                 row["session"] = session_of(r["time"])
-                cum = row.get("cum_value", 0)
-                row["value"] = max(0, cum - prev_cum)      # 분당 거래대금 = 누적 차분
-                prev_cum = cum
+                cum = row.get("cum_value")
+                if isinstance(cum, int):
+                    row["value"] = max(0, cum - prev_cum)  # 분당 거래대금 = 누적 차분
+                    prev_cum = cum
+                else:                                       # 실시간 재집계(rt) 등 cum_value 빈 값: 거래대금 미상
+                    row["cum_value"], row["value"] = None, None
                 if row["session"] in sessions:
                     out.append(row)
     return out

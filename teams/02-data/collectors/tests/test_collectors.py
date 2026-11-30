@@ -562,3 +562,13 @@ def test_minute_reconcile(tmp_path):
     t = r["totals"]
     assert (t["bars_rest"], t["rt_missing"], t["rt_extra"], t["price_diff"], t["volume_diff"]) == (3, 1, 1, 1, 0)
     assert r["match_rate_pct"] == round(1 / 3 * 100, 2)
+
+
+def test_minute_loader_blank_cum_value(tmp_path):
+    from stockking_data.minute_loader import load_minute
+    from stockking_data.store import write_csv_gz
+    rows = [{"date": "2026-12-01", "symbol": "005930", "time": "09:00:00", "open": 1, "high": 1, "low": 1, "close": 1,
+             "volume": 3, "cum_value": ""}]
+    write_csv_gz(tmp_path / "clean/minute_kr/date=2026-12-01/005930.csv.gz", minute_job.FIELDS, rows)
+    got = load_minute(tmp_path, "005930", date(2026, 12, 1), date(2026, 12, 1))
+    assert got[0]["value"] is None and got[0]["volume"] == 3
