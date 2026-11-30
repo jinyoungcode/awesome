@@ -66,9 +66,12 @@ def build_report(records: list[dict], reconciles: list[dict], recovery,
     if not ledgers:
         rows.append(("C1 장부·잔고 대사 100%", "PENDING", "장부 대사 기록 없음 (ledger_close --open/--close)"))
     else:
-        bad_l = [x["date"] for x in ledgers if x.get("recon_status") != "OK"]
-        rows.append(("C1 장부·잔고 대사 100%", "PASS" if not bad_l else "FAIL",
-                     f"대사 {len(ledgers)}일, 불일치일 {bad_l or '없음'}"))
+        bad_l = [x["date"] for x in ledgers if x.get("recon_status") not in ("OK", "RESOLVED")]
+        res_l = [x for x in ledgers if x.get("recon_status") == "RESOLVED"]
+        why = f"대사 {len(ledgers)}일, 불일치일 {bad_l or '없음'}"
+        if res_l:   # 수수료 추정 차이를 실측으로 해소한 날 (원인 불명·수량 차이는 FAIL 그대로)
+            why += " | RESOLVED " + "; ".join(f"{x['date']}: {x.get('resolution', '')}" for x in res_l)
+        rows.append(("C1 장부·잔고 대사 100%", "FAIL" if bad_l else "RESOLVED" if res_l else "PASS", why))
     rows.append(c2_row(records, signals))
     bad = [r["date"] for r in reconciles if not r.get("passed")]
     dup_or_unknown = sum(len(r["diff"]["duplicate_broker_ids"]) + len(r["diff"]["missing_at_broker"])
@@ -107,7 +110,7 @@ def main() -> int:
     print("D-024 3일 모의 점검표")
     for name, st, why in rows:
         print(f"  [{st:7}] {name} — {why}")
-    done = all(st == "PASS" for _, st, _ in rows)
+    done = all(st in ("PASS", "RESOLVED") for _, st, _ in rows)
     from datetime import date as _d
     RECONCILE_DIR.mkdir(parents=True, exist_ok=True)
     (RECONCILE_DIR / f"paper_report_{_d.today():%Y%m%d}.json").write_text(json.dumps(

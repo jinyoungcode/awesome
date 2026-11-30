@@ -325,7 +325,9 @@ class KisPaperClient:
         return {"cash": int(summary.get("dnca_tot_amt", 0)), "total_equity": int(summary.get("tot_evlu_amt", 0)),
                 # D+2 예수금(가수도정산) — 당일 체결이 반영된 현금. 장부 현금 대사 기준 (필드명 재확인 필요)
                 "cash_d2": int(summary.get("prvs_rcdl_excc_amt", summary.get("dnca_tot_amt", 0)) or 0),
-                "positions": positions, "details": details}
+                "positions": positions, "details": details,
+                # 금일 제비용(수수료+제세금) — 있으면 장부 실측 비용 교차 확인에 씀. 모의에서 안 주면 None
+                "fees_today": int(summary["thdt_tlex_amt"]) if str(summary.get("thdt_tlex_amt", "")).strip() else None}
 
     def cancel_order(self, broker_order_id: str, symbol: str, quantity: int,
                      krx_org_no: str | None = None) -> BrokerOrderResult:
