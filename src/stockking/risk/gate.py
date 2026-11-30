@@ -226,8 +226,8 @@ class RiskGate:
                 reasons += self._check_d005(order, account, price, equity)
             elif order.sizing_exception:
                 reasons.append("EXCEPTION_WITHOUT_TARGET: 1주 예외에는 order_target 필요")
-            # 6. 1회 주문 금액
-            if order_value > L.max_order_value:
+            # 6. 1회 주문 금액 (limits_for: 단계 주문 목표 × 110%, 실전 절대 상한). 1주 예외는 8번 비중 30.1% 로 대신
+            if order_value > L.max_order_value and not (order.sizing_exception and order.order_target):
                 reasons.append(f"ORDER_VALUE: {order_value:,}원 > {L.max_order_value:,}원")
             # 7. 현금 (미수 금지)
             if order_value > account.cash:
