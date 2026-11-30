@@ -156,9 +156,28 @@ def main(argv=None) -> int:
     tc = sub.add_parser("tech-candidates", help="D-027 점검 주문 후보만 다시 만들기 (입력 폴더 _cache 사용, KIS 호출 없음)")
     tc.add_argument("--inputs", required=True, help="s02-inputs 출력 폴더 (예: ...\\s02_inputs\\2026-11-27)")
     tc.add_argument("--capital", type=int, default=None, help="운용 금액. 기본: STOCKKING_OPERATING_CAPITAL(숫자/auto)")
+    mx = sub.add_parser("minute-export", help="백테스트용 분봉 내보내기 (session 열, 시간외 제외, 분당 거래대금)")
+    mx.add_argument("--symbols", required=True, help="쉼표 구분 종목코드")
+    mx.add_argument("--start", type=date.fromisoformat, required=True)
+    mx.add_argument("--end", type=date.fromisoformat, default=date.today())
+    mx.add_argument("--out", required=True)
+    mx.add_argument("--include-after-hours", action="store_true")
     sub.add_parser("live-quotes-selftest", help="D-041 실전 시세 전용 클라이언트의 주문·잔고 거부 점검 (네트워크 없음)")
     sub.add_parser("minute-status", help="국내 1분봉 적재 현황(날짜 범위·종목 수·결측률). KIS 호출 없음")
     a = ap.parse_args(argv)
+
+    if a.cmd == "minute-export":
+        from stockking_data.minute_loader import load_minute
+        from stockking_data.store import write_csv
+        out = Path(a.out).expanduser()
+        _refuse_inside_git(out.parent)
+        sess = ("CONTINUOUS", "CLOSE_AUCTION") + (("AFTER_HOURS",) if a.include_after_hours else ())
+        rows = []
+        for s in [x.strip().zfill(6) for x in a.symbols.split(",") if x.strip()]:
+            rows += load_minute(data_root(), s, a.start, a.end, sess)
+        write_csv(out, ["date", "symbol", "time", "session", "open", "high", "low", "close", "volume", "value", "cum_value"], rows)
+        print(f"{len(rows)}행 → {out}")
+        return 0
 
     if a.cmd == "live-quotes-selftest":
         from stockking_data.live_quotes import default_live_quotes_file, selftest

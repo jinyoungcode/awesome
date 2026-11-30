@@ -534,3 +534,16 @@ def test_live_quotes_default_path(monkeypatch, tmp_path):
     from stockking_data import live_quotes
     monkeypatch.setenv("STOCKKING_LIVE_QUOTES_SECRETS_FILE", str(tmp_path / "x.env"))
     assert live_quotes.default_live_quotes_file() == tmp_path / "x.env"
+
+
+def test_minute_loader_sessions(tmp_path):
+    from stockking_data.minute_loader import load_minute, session_of
+    from stockking_data.store import write_csv_gz
+    rows = [{"date": "2026-11-30", "symbol": "005930", "time": t, "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1, "cum_value": c}
+            for t, c in [("09:00:00", 100), ("09:01:00", 250), ("15:19:00", 400), ("15:32:00", 900), ("16:00:00", 950)]]
+    write_csv_gz(tmp_path / "clean/minute_kr/date=2026-11-30/005930.csv.gz", minute_job.FIELDS, rows)
+    got = load_minute(tmp_path, "005930", date(2026, 11, 30), date(2026, 11, 30))
+    assert [(r["time"], r["session"], r["value"]) for r in got] == [
+        ("09:00:00", "CONTINUOUS", 100), ("09:01:00", "CONTINUOUS", 150), ("15:19:00", "CONTINUOUS", 150),
+        ("15:32:00", "CLOSE_AUCTION", 500)]
+    assert session_of("16:00:00") == "AFTER_HOURS" and session_of("08:59:00") == "PRE_OPEN"
