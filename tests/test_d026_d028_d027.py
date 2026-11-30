@@ -60,8 +60,9 @@ def test_stage_limits():
 
 def test_t0_allows_4pct_daily_loss_t1_blocks():
     s = snap(cash=960_000, sod=1_000_000)  # -4%
-    assert RiskGate(limits_for(CapitalStage.T0)).check(order(Side.BUY), s)
-    assert not RiskGate(limits_for(CapitalStage.T1)).check(order(Side.BUY), s)
+    from dataclasses import replace as _r   # 손실 한도만 비교 — 1회 주문 상한은 넉넉히
+    assert RiskGate(_r(limits_for(CapitalStage.T0), max_order_value=10 ** 9)).check(order(Side.BUY), s)
+    assert not RiskGate(_r(limits_for(CapitalStage.T1), max_order_value=10 ** 9)).check(order(Side.BUY), s)
 
 
 def test_final_stop_from_principal():
@@ -387,4 +388,32 @@ def test_t1_qty_fits_gate_cap_with_auto_capital(monkeypatch, tmp_path):
             return {"cash": 10_000_000, "cash_d2": 10_000_000, "total_equity": 10_000_000, "positions": {}}
     msg = tech_orders.run_scenario("T1", K(price=184_800), Journal(), "005930", "op", [],
                                    mode=TradingMode.PAPER, dry_run=True)
-    assert "10주" in msg and "관문 통과" in msg
+    assert "11주" in msg and "관문 통과" in msg      # 상한 = 목표 × 110% = 220만 → 11주(101.6%) 통과 (리스크실 11/30)
+
+
+
+def test_order_cap_is_stage_target_times_110(monkeypatch, tmp_path):
+    import json
+    from stockking.risk.stages import CapitalStage, limits_for, stage_order_cap
+    assert stage_order_cap(CapitalStage.T0) == 33_000 == limits_for(CapitalStage.T0).max_order_value
+    assert stage_order_cap(CapitalStage.T1) == 220_000
+    assert stage_order_cap(CapitalStage.PAPER) == 33_000                 # 기본 15만 원
+    f = tmp_path / "cap.json"
+    f.write_text(json.dumps({"capital": 10_000_000}), encoding="utf-8")
+    monkeypatch.setenv("STOCKKING_AUTO_CAPITAL_FILE", str(f))
+    monkeypatch.setenv("STOCKKING_OPERATING_CAPITAL", "auto")
+    assert stage_order_cap(CapitalStage.PAPER) == 2_200_000
+    f.unlink()                                                             # auto 고정 전 → 보수적으로 T0 기준
+    assert stage_order_cap(CapitalStage.PAPER) == 33_000
+
+
+def test_one_share_exception_uses_weight_rule_not_order_cap():
+    from stockking.risk.stages import CapitalStage, limits_for
+    L = limits_for(CapitalStage.T0)                                        # 상한 33,000원, 총자산 15만 원
+    acct = AccountSnapshot(150_000, {}, {"005930": 44_000}, 150_000)
+    over = OrderRequest("005930", Side.BUY, 1, OrderType.LIMIT, 44_000, "S02", stop_price=43_000,
+                        order_target=30_000, sizing_exception="ONE_SHARE_OVER")
+    assert RiskGate(L).check(over, acct, reference_price=44_000)          # 44,000원 ≤ 30.1% → 통과
+    normal = OrderRequest("005930", Side.BUY, 1, OrderType.LIMIT, 34_000, "S02", stop_price=33_500)
+    d = RiskGate(L).check(normal, AccountSnapshot(150_000, {}, {"005930": 34_000}, 150_000), reference_price=34_000)
+    assert not d and any("ORDER_VALUE" in r for r in d.reasons)

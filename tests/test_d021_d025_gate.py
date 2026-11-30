@@ -1,3 +1,4 @@
+from dataclasses import replace
 """관문의 1건 손실 2%(D-028)와 D-005 주문 크기·1주 예외(D-021/D-025/D-036) 검사. 15만 원 기준."""
 
 from stockking.domain import AccountSnapshot, OrderRequest, OrderType, Position, Side
@@ -101,7 +102,9 @@ def test_weight_tolerance_221_and_301():
     def chk(price, qty, exc="", target=None, stop=None):
         o = OrderRequest("000100", Side.BUY, qty, OrderType.LIMIT, price, "S02", stop_price=stop,
                          order_target=target, sizing_exception=exc)
-        return RiskGate(limits_for(CapitalStage.T0)).check(o, AccountSnapshot(eq, {}, {"000100": price}, eq))
+        # 비중 규칙만 보려고 1회 주문 상한은 넉넉히 (상한은 test_order_cap_is_stage_target_times_110)
+        L = replace(limits_for(CapitalStage.T0), max_order_value=10 ** 9)
+        return RiskGate(L).check(o, AccountSnapshot(eq, {}, {"000100": price}, eq))
     assert chk(221_000, 1)                                            # 22.1% 통과
     assert any("POSITION_WEIGHT" in r for r in chk(222_000, 1).reasons)   # 22.2% 거부
     # 1주 예외(목표 20만 원의 110% 초과): 30.1% 통과, 30.2% 거부 (가격 상한 30%는 별도 검사라 비중만 확인)

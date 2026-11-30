@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 from dataclasses import replace
@@ -159,9 +160,31 @@ def resolve_stage(raw: str | None = None) -> CapitalStage:
         raise ValueError(f"알 수 없는 STOCKKING_CAPITAL_STAGE: {value!r} (paper|t0|t1)") from exc
 
 
+# 리스크실 결정(2026-11-30): 1회 주문 상한 = 단계별 주문 목표 × 110% (D-005 범위 위쪽과 일치).
+# 실전은 절대 상한을 추가로 둔다 — T0 33,000원. 1주 예외 주문은 이 상한 대신 비중 30.1% 규칙(관문 8번)을 따른다.
+STAGE_CAPITAL = {CapitalStage.T0: STARTING_CAPITAL, CapitalStage.T1: 1_000_000}
+LIVE_ABSOLUTE_MAX_ORDER = {CapitalStage.T0: 33_000}
+
+
+def stage_order_cap(stage: CapitalStage) -> int:
+    """1회 주문 상한(원). PAPER 는 운용 금액(auto 포함) 기준. auto 가 아직 고정 전이면 가장 작은 T0 기준(보수적)."""
+    if stage is CapitalStage.PAPER:
+        try:
+            capital = operating_capital()
+        except (RuntimeError, ValueError):
+            capital = STARTING_CAPITAL
+    else:
+        capital = STAGE_CAPITAL[stage]
+    cap = math.floor(math.floor(capital / SLOTS) * 110 / 100)
+    if stage in LIVE_ABSOLUTE_MAX_ORDER:
+        cap = min(cap, LIVE_ABSOLUTE_MAX_ORDER[stage])
+    return cap
+
+
 def limits_for(stage: CapitalStage, base: RiskLimits | None = None) -> RiskLimits:
     return replace(
         base or RiskLimits(),
+        max_order_value=stage_order_cap(stage),
         max_daily_loss_pct=DAILY_LOSS[stage],
         max_weekly_loss_pct=WEEKLY_LOSS,
         max_monthly_loss_pct=None,       # D-028에 월간 한도 없음 → 검사 안 함

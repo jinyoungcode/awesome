@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 from ..audit import Journal
@@ -47,7 +48,9 @@ def run(kill_file: Path, journal: Journal, snap: AccountSnapshot, symbol: str, p
         return cl
     broker = _CountingBroker()
     ks = KillSwitch(kill_file)
+    # 훈련은 킬스위치 경로만 본다(증권사 전송 0건). 1주 훈련 주문이 1회 주문 상한에 걸리지 않게 그 금액까지만 허용
     limits = limits_for(resolve_stage())
+    limits = replace(limits, max_order_value=max(limits.max_order_value, price))
     router = OrderRouter(broker, RiskGate(limits, kill_switch=ks), journal, TradingMode.PAPER)
     mk = lambda: OrderRequest(symbol, Side.BUY, 1, OrderType.LIMIT, price, "killswitch_drill")  # noqa: E731
 
