@@ -1,0 +1,11 @@
+# D-054/D-057 장중 시세 기록(P0) 전용 의존성 — 총괄(리스크실) 승인: websockets 버전·해시 고정
+# 설치: .\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements-intraday.txt
+# 해시 출처: PyPI websockets 13.1 (Windows cp311~cp313 win_amd64, Linux cp311~cp313 x86_64, sdist)
+websockets==13.1 \
+    --hash=sha256:87c6e35319b46b99e168eb98472d6c7d8634ee37750d7693656dc766395df096 \
+    --hash=sha256:d04f13a1d75cb2b8382bdc16ae6fa58c97337253826dfe136195b7f89f661557 \
+    --hash=sha256:8d23b88b9388ed85c6faf0e74d8dec4f4d3baf3ecf20a65a47b836d56260d4b9 \
+    --hash=sha256:38377f8b0cdeee97c552d20cf1865695fcd56aba155ad1b4ca8779a5b6ef4ac3 \
+    --hash=sha256:91a0fa841646320ec0d3accdff5b757b06e2e5c86ba32af2e0815c96c7a603c5 \
+    --hash=sha256:c518e84bb59c2baae725accd355c8dc517b4a3ed8db88b4bc93c78dae2974bf2 \
+    --hash=sha256:a3b3366087c1bc0a2795111edcadddb8b3b59509d5db5d7ea3fdd69f954a8878

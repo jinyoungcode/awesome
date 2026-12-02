@@ -1,0 +1,201 @@
+"""P0 실시간 시세 '기록만' (D-054·D-057): 파싱, 분봉(구간 시작·동시호가·끊긴 분), 재접속, 기록 형식, 구독 상한 실측."""
+import ast
+import csv
+import gzip
+import json
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from stockking.broker.kis import KisPaperClient, KisPaperCredentials
+from stockking.config import Secret
+from stockking.intraday import feed
+from stockking.intraday.ws import WsClosed
+
+ROOT = Path(__file__).resolve().parents[1]
+KEY = Secret("APPROVAL-KEY-SECRET")
+
+
+def tick_msg(sym, hhmmss, price, vol, acc_value="", n=1, extra=None):
+    """H0STCNT0 형식: 0|TR|건수|필드^필드… (46칸 중 앞 15칸만 의미, 나머지 0)."""
+    def rec(s, t, p, v, a):
+        f = ["0"] * 46
+        f[0], f[1], f[2], f[12], f[13], f[14] = s, t, str(p), str(v), "0", str(a)
+        return f
+    recs = [rec(sym, hhmmss, price, vol, acc_value)] + (extra or [])
+    return f"0|H0STCNT0|{n:03d}|" + "^".join(x for r in recs for x in r)
+
+
+def test_parse_message_kinds():
+    k, ticks = feed.parse_message(tick_msg("005930", "090001", 182500, 10, 1_000_000))
+    assert k == "data" and ticks == [feed.Tick("005930", "090001", 182500, 10, 1_000_000)]
+    two = ["000660", "090002", "100000"] + ["0"] * 9 + ["5", "0", ""] + ["0"] * 31
+    k, ticks = feed.parse_message(tick_msg("005930", "090001", 182500, 10, n=2, extra=[two]))
+    assert [t.symbol for t in ticks] == ["005930", "000660"] and ticks[1].acc_value is None
+    assert feed.parse_message('{"header":{"tr_id":"PINGPONG","datetime":"20261203090000"}}')[0] == "pingpong"
+    assert feed.parse_message('{"header":{"tr_id":"H0STCNT0","tr_key":"005930"},"body":{"rt_cd":"0"}}')[0] == "control"
+    assert feed.parse_message("1|H0STCNI9|001|암호문")[0] == "other"     # 암호화 체결통보는 P0 대상 아님
+
+
+def test_bar_builder_interval_start_auction_and_gaps():
+    b = feed.BarBuilder("2026-12-03")
+    for t in [("085959", 100, 1), ("090000", 182500, 10), ("090030", 183000, 5), ("090059", 182000, 2),
+              ("090200", 182100, 1),                                   # 09:01 은 체결 없음 → 봉 없음
+              ("151959", 190000, 3), ("153000", 191700, 100), ("160000", 191000, 9)]:
+        b.add(feed.Tick("005930", t[0], t[1], t[2], 7))
+    rows = b.rows("005930")
+    assert [r["time"] for r in rows] == ["09:00:00", "09:02:00", "15:19:00", "15:32:00"]
+    assert rows[0] | {} == {"date": "2026-12-03", "symbol": "005930", "time": "09:00:00", "open": 182500,
+                           "high": 183000, "low": 182000, "close": 182000, "volume": 17, "cum_value": 7}
+    assert rows[-1]["close"] == 191700 and rows[-1]["volume"] == 100   # 동시호가 1행(15:32:00), 시간외 제외
+    assert [feed.session_of(x) for x in ("085959", "090000", "151959", "152000", "153959", "154000")] == \
+        ["PRE_OPEN", "CONTINUOUS", "CONTINUOUS", "CLOSE_AUCTION", "CLOSE_AUCTION", "AFTER_HOURS"]
+
+
+class Clock:
+    def __init__(self, hhmm="0900"):
+        self.t = datetime(2026, 12, 3, int(hhmm[:2]), int(hhmm[2:]), tzinfo=feed.KST)
+
+    def __call__(self):
+        return self.t
+
+
+class FakeWs:
+    """스크립트대로 메시지를 돌려주고, 'CLOSE' 를 만나면 끊김. 매 recv 마다 시계 1분 진행."""
+    def __init__(self, script, clock, sent):
+        self.script, self.clock, self.sent = list(script), clock, sent
+
+    def send(self, text):
+        self.sent.append(text)
+
+    def recv(self, timeout):
+        from datetime import timedelta
+        self.clock.t += timedelta(minutes=1)
+        if not self.script:
+            return None
+        m = self.script.pop(0)
+        if m == "CLOSE":
+            raise WsClosed("server closed")
+        return m
+
+    def close(self):
+        pass
+
+
+def test_recorder_reconnects_writes_files_and_never_logs_key(tmp_path):
+    clock, sent, sleeps = Clock("0900"), [], []
+    sessions = [
+        ['{"header":{"tr_id":"H0STCNT0","tr_key":"005930"},"body":{"rt_cd":"0","msg_cd":"OPSP0000","msg1":"SUBSCRIBE SUCCESS"}}',
+         tick_msg("005930", "090010", 182500, 10, 1000), '{"header":{"tr_id":"PINGPONG"}}', "CLOSE"],
+        [tick_msg("005930", "090510", 183000, 3, 2000)],
+    ]
+    attempts = []
+
+    def connect(uri):
+        attempts.append(uri)
+        if len(attempts) == 2:
+            raise WsClosed("refused")                                # 재접속 첫 시도 실패 → 백오프
+        return FakeWs(sessions.pop(0) if sessions else [], clock, sent)
+
+    rec = feed.Recorder(KEY, ["005930"], connect, root=tmp_path, now=clock, sleep=sleeps.append)
+    st = rec.run(until_hhmm="0912")
+    assert st.connects == 2 and st.disconnects == 1 and st.ticks == 2 and sleeps[:2] == [1.0, 2.0]
+    assert sum('"tr_type": "1"' in s and "005930" in s for s in sent) == 2   # 재접속 뒤 재구독
+    assert '{"header":{"tr_id":"PINGPONG"}}' in sent                          # PINGPONG 되돌려 보냄
+    f = tmp_path / "clean" / "minute_kr_rt" / "date=2026-12-03" / "005930.csv.gz"
+    with gzip.open(f, "rt", encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    assert list(rows[0]) == feed.FIELDS and [r["time"] for r in rows] == ["09:00:00", "09:05:00"]
+    raw = gzip.open(rec.raw.path, "rt", encoding="utf-8").read()
+    assert "APPROVAL-KEY-SECRET" not in raw and "APPROVAL-KEY-SECRET" not in f.read_bytes().decode("latin-1")
+    kinds = [json.loads(x)["kind"] for x in raw.splitlines()]
+    assert kinds[0] == "connect" and "disconnect" in kinds and "connect_fail" in kinds and kinds[-1] == "stop"
+    assert st.subscribe_ok == ["005930"]
+
+
+def test_recorder_refuses_live_ws_and_too_many_symbols(tmp_path):
+    with pytest.raises(PermissionError):
+        feed.Recorder(KEY, ["005930"], None, root=tmp_path, uri="ws://ops.koreainvestment.com:21000")
+    with pytest.raises(ValueError, match="상한"):
+        feed.Recorder(KEY, [f"{i:06d}" for i in range(41)], None, root=tmp_path)
+
+
+def test_measure_subscribe_limit(tmp_path):
+    def connect(uri):
+        state = {"n": 0}
+
+        class W:
+            def send(self, text):
+                state["n"] += 1
+                d = json.loads(text)
+                sym = d["body"]["input"]["tr_key"]
+                ok = state["n"] <= 41
+                self.q.append(json.dumps({"header": {"tr_id": "H0STCNT0", "tr_key": sym},
+                                          "body": {"rt_cd": "0" if ok else "1", "msg_cd": "OPSP0000" if ok else "OPSP0008",
+                                                   "msg1": "SUBSCRIBE SUCCESS" if ok else "MAX SUBSCRIBE OVER"}}))
+            q = []
+
+            def recv(self, timeout):
+                return self.q.pop(0) if self.q else None
+
+            def close(self):
+                pass
+        w = W()
+        w.q = []
+        return w
+    syms = [f"{i:06d}" for i in range(42)]
+    out = feed.measure_subscribe_limit(KEY, syms, connect, root=tmp_path, wait_sec=0.2)
+    assert [(s["n"], s["ok"], len(s["fail"])) for s in out["steps"]] == [(1, 1, 0), (20, 20, 0), (41, 41, 0), (42, 41, 1)]
+    assert "MAX SUBSCRIBE OVER" in next(iter(out["steps"][-1]["fail"].values()))
+    assert Path(out["path"]).exists() and "APPROVAL-KEY-SECRET" not in Path(out["path"]).read_text(encoding="utf-8")
+
+
+def test_approval_key_uses_paper_domain_and_secretkey_field():
+    calls = []
+
+    def transport(method, url, headers, body):
+        calls.append((url, body))
+        return {"approval_key": "AK"}
+    c = KisPaperClient(KisPaperCredentials(Secret("k"), Secret("s"), "12345678", "01"), transport=transport,
+                       token_cache=False)
+    c.min_interval_sec = 0
+    k = c.approval_key()
+    assert k.reveal() == "AK" and repr(k) == "Secret(****)"
+    assert calls[0][0].endswith("/oauth2/Approval") and "openapivts" in calls[0][0]
+    assert calls[0][1] == {"grant_type": "client_credentials", "appkey": "k", "secretkey": "s"}
+
+
+def test_websockets_imported_only_in_wrapper():
+    bad = []
+    for py in (ROOT / "src").rglob("*.py"):
+        for n in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+            names = [a.name for a in n.names] if isinstance(n, ast.Import) else \
+                [n.module or ""] if isinstance(n, ast.ImportFrom) else []
+            if any(x == "websockets" or x.startswith("websockets.") for x in names) and py.name != "ws.py":
+                bad.append(str(py.relative_to(ROOT)))
+    assert bad == []
+
+
+def test_ws_wrapper_round_trip_with_real_library():
+    pytest.importorskip("websockets")
+    import threading
+    from websockets.sync.server import serve
+
+    from stockking.intraday import ws as wsmod
+
+    def handler(conn):
+        for m in conn:
+            conn.send(m)
+    with serve(handler, "127.0.0.1", 0) as server:
+        port = server.socket.getsockname()[1]
+        th = threading.Thread(target=server.serve_forever, daemon=True)
+        th.start()
+        c = wsmod.connect(f"ws://127.0.0.1:{port}")
+        c.send('{"header":{"tr_id":"PINGPONG"}}')
+        assert c.recv(timeout=2) == '{"header":{"tr_id":"PINGPONG"}}'
+        assert c.recv(timeout=0.2) is None
+        c.close()
+        server.shutdown()
+    with pytest.raises(WsClosed):
+        wsmod.connect("ws://127.0.0.1:1")

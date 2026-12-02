@@ -231,6 +231,18 @@ class KisPaperClient:
             "custtype": "P",
         }
 
+    def approval_key(self) -> Secret:
+        """실시간(웹소켓) 접속키 — POST /oauth2/Approval (모의 도메인). 값은 Secret 으로만 다룬다(로그·파일 기록 금지)."""
+        res = self._call("POST", "/oauth2/Approval", {"content-type": "application/json"}, {
+            "grant_type": "client_credentials",
+            "appkey": self._creds.app_key.reveal(),
+            "secretkey": self._creds.app_secret.reveal(),
+        })
+        key = res.get("approval_key")
+        if not key:
+            raise RuntimeError(f"웹소켓 접속키 발급 실패: {res.get('error_description') or res.get('msg1') or '응답에 approval_key 없음'}")
+        return Secret(key)
+
     def _call(self, method: str, path: str, headers: dict, body: dict) -> dict:
         wait = self.min_interval_sec - (time.monotonic() - self._last_call)
         if wait > 0 and self._last_call:
