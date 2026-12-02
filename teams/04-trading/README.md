@@ -12,6 +12,10 @@
 | 4 | 과최적화 방지 규칙 | 완료 | [EVALUATION.md](EVALUATION.md) §2·§4 |
 | 5 | 리스크관리실 한도 협의 | 협의안 제출, **회신 대기** | [RISK_ALIGNMENT.md](RISK_ALIGNMENT.md) |
 
+## D-057·D-058 후속 — 11회차 (2026-12-02)
+- 실계좌 점검 주문 4건 종목 기준·날짜 계획 [L_TECH_PLAN.md](L_TECH_PLAN.md)
+- 분봉 백테스트 우선순위(D01 → D02 → D03)와 검증 예제 [research/testvectors/](research/testvectors/README.md)
+
 ## D-054 국내 데이트레이딩 최우선 — 10회차 (2026-11-30)
 - 공통 규격 [D_COMMON](strategies/D_COMMON.md) + 전략 명세 [D01 시가 범위 돌파](strategies/D01_ORB_KR.md) · [D02 VWAP 눌림 반등](strategies/D02_VWAP_PULLBACK_KR.md) · [D03 갭하락 VWAP 회복](strategies/D03_GAPDOWN_RECLAIM_KR.md)
 - 비용 장벽과 하루 +5% 현실성 [DAYTRADING_COST_AND_TARGET.md](DAYTRADING_COST_AND_TARGET.md)

@@ -34,7 +34,7 @@
 |---|---|
 | E1 | 당일 관심 목록(D_COMMON §2) 안의 종목 |
 | E2 | `min_or_range` ≤ OR_high/OR_low − 1 ≤ `max_or_range` |
-| E3 | 봉 종가 > OR_high (그날 첫 돌파 봉) |
+| E3 | 봉 종가 > OR_high. 앞서 OR_high 위로 닫혔지만 E4·E5를 못 채운 봉이 있었어도, **E3~E6을 모두 처음 만족하는 봉**이 신호입니다(검증 예제 `research/testvectors/d01_case1.csv`의 09:20 봉 참고) |
 | E4 | 돌파 봉 거래대금 ≥ `vol_mult` × (시가 범위 기간 1분 평균 거래대금) |
 | E5 | 봉 종가 > VWAP |
 | E6 | 당일 시장 급락 필터 통과(D_COMMON R11), VI 발동 중 아님 |
