@@ -150,6 +150,7 @@ class KisPaperClient:
     """KIS 모의투자 REST 클라이언트 (인증 + 현금주문). 시세/잔고는 P1 후반에 확장."""
 
     is_paper = True
+    _tr_balance = TR_PAPER_BALANCE
     min_interval_sec = 1.0  # 모의투자 유량이 낮다(초당 1~2건 수준 보고). 공식값 확인 전 보수적으로.
 
     def __init__(self, creds: KisPaperCredentials, transport: Transport | None = None,
@@ -159,6 +160,9 @@ class KisPaperClient:
         from ..config import AccountProfileMismatch, account_profile
         if account_profile() == "live":
             raise AccountProfileMismatch("STOCKKING_ACCOUNT=live 프로세스에서는 모의 클라이언트를 만들 수 없습니다(D-049)")
+        self._init_common(creds, transport, base_url, token_cache)
+
+    def _init_common(self, creds, transport, base_url, token_cache) -> None:
         self._creds = creds
         self._base = base_url
         self._transport = transport or _urllib_transport
@@ -326,7 +330,7 @@ class KisPaperClient:
     def inquire_balance(self) -> dict:
         """잔고. 반환: {'cash': 예수금, 'total_equity': 총평가, 'positions': {종목: (수량, 평균가)}}"""
         res = self._ok(self._call("GET", "/uapi/domestic-stock/v1/trading/inquire-balance",
-                                  self._headers(TR_PAPER_BALANCE), {
+                                  self._headers(self._tr_balance), {
                                       "CANO": self._creds.account_no, "ACNT_PRDT_CD": self._creds.account_product,
                                       "AFHR_FLPR_YN": "N", "OFL_YN": "", "INQR_DVSN": "02", "UNPR_DVSN": "01",
                                       "FUND_STTL_ICLD_YN": "N", "FNCG_AMT_AUTO_RDPT_YN": "N", "PRCS_DVSN": "00",

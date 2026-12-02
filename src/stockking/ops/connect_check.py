@@ -42,7 +42,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--hold-seconds", type=int, default=0,
                     help="재시작 복구 실습용: 주문 접수 후 취소 전 N초 대기(이때 Ctrl+C → 취소 안 된 점검 주문이 남음). 모의 전용")
     add_key_args(ap)
+    ap.add_argument("--live", action="store_true", help="실계좌 연결 확인 — --readonly 와 함께만(D-057)")
+    ap.add_argument("--readonly", action="store_true", help="조회 TR 만(잔고 1회·시세 1회), 주문 TR 은 전송 전 거부")
     a = ap.parse_args(argv)
+    if a.live or a.readonly:
+        if not (a.live and a.readonly) or a.order or a.refix_capital:
+            raise ValueError("실계좌는 --live --readonly 조합만 허용합니다(주문·운용 금액 옵션 불가)")
+        from .live_check import main as live_main
+        return live_main([])
     if a.refix_capital:   # 증권사 접속 전에 확인
         from ..risk.stages import _auto_requested
         if not a.operator:
