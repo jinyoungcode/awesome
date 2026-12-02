@@ -204,3 +204,15 @@ $env:STOCKKING_ACCOUNT = "paper"
 | 테스트 | 수동 보유 종목이 있는 계좌에서 `startup_check` 통과 / 같은 종목 수동 10주 + 자동 1주 → 자동 청산은 1주만 / 킬 청산이 수동분 0주 / 계좌 예수금 1천만 원이어도 자동 매수는 15만 원 안 / 수동 매매가 있는 날 대사 OK + manual_changes 기록 |
 
 - 이 내용은 L_TECH(§7) 구현과 함께 2단계에서 만듭니다. 첫 산출물인 **실계좌 연결 확인(읽기 전용)** 은 완료했습니다(`LIVE_SETUP.md`, `connect_check --live --readonly`).
+
+## 10. D-060 운용 ON 승인 → 자동 시작 (구현: `ops/run_approval.py`, 2026-12-02)
+- 상태 파일 `var\live\run_approval.json`: 승인(날짜·대표·시각), 사건(장애·한도 도달), 전환 확인(총괄).
+- 판정 `decide()`: 첫 5거래일(승인받아 운용한 날)은 그날 대표 승인이 필요합니다. 6거래일째부터 자동 시작입니다. 첫 1주(5번째 운용일까지)에 사건이 있으면 총괄 `--confirm-transition` 전까지 매일 승인을 받습니다. **승인한 날에도 시작 전 조건은 똑같이 검사**하고, 하나라도 걸리면 시작하지 않고 승인 요청 알림(`notify=True`, 텔레그램은 알림 코드 구현 후 연결)을 냅니다.
+- 시작 전 조건 `gather_preconditions()`:
+  - `startup_check` 차단 없음
+  - 계좌 킬스위치·KILL_ALL 꺼짐(OFF = 기존 킬스위치 명령)
+  - 마지막 장부 대사 OK/RESOLVED
+  - 미해결 `ALERT_*`(L_TECH·장중 15:20 잔량)·오늘 이후 `HALT_*` 없음
+  - 최종 손절 `FINAL_STOP` 없음
+  - −15% 축소는 시작을 막지 않고 사이징 배수 0.5(D-016)로 반영합니다(기존 `size_multiplier`).
+- 테스트 `tests/test_run_approval.py`: 6일째 자동 시작, 조건 위반 시 거부·알림(승인해도 거부), 첫 주 사건 시 전환 보류→총괄 확인 후 자동, 첫 주 뒤 사건은 보류 아님, 대표만 승인·live 전용, 조건 수집(킬스위치·ALERT·대사 DIFF).
