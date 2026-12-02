@@ -18,6 +18,7 @@ import json
 from datetime import date, datetime
 from pathlib import Path
 
+from ..paths import var_root
 from ..backtest.costs import CostModel
 from ..ledger import (DAILY_FIELDS, POSITIONS_FIELDS, TRADES_FIELDS, ActualCosts, append_csv, apply_actual_costs,
                       daily_rows, journal_index, position_rows, read_csv_rows, reconcile, replace_csv_rows, trade_rows)
@@ -30,7 +31,7 @@ PAPER_COSTS = CostModel.kr_v024(slippage_bps=0)
 
 
 def ledger_dir(mode: str, day: date) -> Path:
-    return Path("var/ledger") / mode / f"{day:%Y}"
+    return var_root() / "ledger" / mode / f"{day:%Y}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -58,7 +59,8 @@ def main(argv: list[str] | None = None) -> int:
     if a.open:
         from ..risk.stages import _auto_requested, fix_auto_capital, operating_capital
         if _auto_requested():   # D-046: 1일차 첫 실행 시점의 주문 가능 금액 전액으로 고정
-            print(f"운용 금액 auto: {fix_auto_capital(bal['cash_d2'] or bal['cash']):,}원 (var/operating_capital.json)")
+            from .common import fix_capital_logged
+            print(f"운용 금액 auto: {fix_capital_logged(bal['cash_d2'] or bal['cash'], command='ledger_close'):,}원")
         state = {"date": a.date, "cash_d2": bal["cash_d2"], "equity": {"AUTO": bal["total_equity"]},
                  "principal": operating_capital(),   # D-046: 장부 원금 = 운용 금액
                  "qty": {s: v["qty"] for s, v in bal["details"].items()}}
@@ -91,8 +93,8 @@ def main(argv: list[str] | None = None) -> int:
     append_csv(d / "positions.csv", POSITIONS_FIELDS, positions)
     append_csv(d / "daily_pnl.csv", DAILY_FIELDS, daily)
     prev_path.write_text(json.dumps({r["book"]: r for r in daily}, ensure_ascii=False, default=str), encoding="utf-8")
-    Path("var/reconcile").mkdir(parents=True, exist_ok=True)
-    (Path("var/reconcile") / f"ledger_{a.date}.json").write_text(json.dumps(
+    (var_root() / "reconcile").mkdir(parents=True, exist_ok=True)
+    (var_root() / "reconcile" / f"ledger_{a.date}.json").write_text(json.dumps(
         {"date": a.date, "recon_status": recon.status, "cash_expected": recon.cash_expected,
          "cash_broker": recon.cash_broker, "qty_diffs": recon.qty_diffs, "diff_krw": recon.diff_krw,
          **_cost_fields(actual, why, trades)}, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -135,7 +137,7 @@ def _has_earlier_fills(path: Path, iso: str) -> bool:
 def recompute(ymd: str, day: date, d: Path, state_path: Path) -> int:
     """과거일 재마감: 저장된 시작점(open_state)·마감 잔고(ledger_날짜.json)·trades.csv 로 비용을 실측 확정.
     성공하면 trades.csv·daily_pnl.csv 의 그날 행을 바꾸고, 대사 결과를 RESOLVED(원래 차이·사유 포함)로 기록."""
-    rec_path = Path("var/reconcile") / f"ledger_{ymd}.json"
+    rec_path = var_root() / "reconcile" / f"ledger_{ymd}.json"
     if not state_path.exists() or not rec_path.exists():
         raise RuntimeError(f"재마감 자료 없음: {state_path} / {rec_path} — 그날 --open·--close 기록이 있어야 합니다")
     open_state = json.loads(state_path.read_text(encoding="utf-8"))
