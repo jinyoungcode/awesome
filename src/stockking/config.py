@@ -151,13 +151,13 @@ def load_secret_file(path: str | Path | None = None) -> dict[str, str]:
             continue
         k, v = line.split("=", 1)
         values[k.strip()] = v.strip().strip('"').strip("'")
-    prof = account_profile()
-    if prof:   # D-049: 모의 키 파일에 실전 키(또는 그 반대)가 섞이면 실행 거부
-        other = _SECRET_KEY_PREFIX["live" if prof == "paper" else "paper"]
-        wrong = sorted(k for k in values if k.startswith(other))
-        if wrong:
-            raise InsecureSecretFile(f"{prof} 계좌 키 파일에 다른 계좌 키 {', '.join(wrong)} 가 있습니다: {p} — "
-                                     "계좌별 파일로 나누세요(D-049)")
+    prof = account_profile() or "paper"   # 호환 모드의 기존 secrets.env 도 모의 키 파일로 본다(총괄 12/2)
+    # D-049: 모의 키 파일에 실전 키(KIS_LIVE_*) 또는 실전 키 파일에 모의 키(KIS_PAPER_*)가 있으면 실행 거부
+    other = _SECRET_KEY_PREFIX["live" if prof == "paper" else "paper"]
+    wrong = sorted(k for k in values if k.startswith(other))
+    if wrong:
+        raise InsecureSecretFile(f"{prof} 계좌 키 파일에 다른 계좌 키 {', '.join(wrong)} 가 있습니다: {p} — "
+                                 "계좌별 파일로 나누세요(D-049)")
     return values
 
 

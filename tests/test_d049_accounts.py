@@ -314,3 +314,22 @@ def test_var_paths_only_built_in_paths_module():
                     " " not in n.value and (n.value == "var" or n.value.startswith(("var/", "var\\"))):
                 bad.append(f"{py.relative_to(ROOT)}:{n.lineno} {n.value!r}")
     assert bad == []
+
+
+def test_compat_mode_paper_file_rejects_live_keys(profile):
+    """총괄 12/2: 키 이름 확정(KIS_LIVE_*·KIS_PAPER_*). 호환 모드의 기존 secrets.env 도 모의 파일 — 실전 키가 있으면 거부."""
+    profile(None)
+    _write_secret(config._stockking_dir() / "secrets.env", "KIS_PAPER_APP_KEY=a\nKIS_LIVE_APP_KEY=b\n")
+    with pytest.raises(config.InsecureSecretFile, match="KIS_LIVE_APP_KEY"):
+        config.load_secret_file()
+    _write_secret(config._stockking_dir() / "secrets.env", "KIS_PAPER_APP_KEY=a\n")
+    assert config.load_secret_file() == {"KIS_PAPER_APP_KEY": "a"}
+
+
+def test_live_template_with_empty_values_reports_missing(profile):
+    """대표가 만든 빈 템플릿(값 없음)은 '비밀값 없음'으로 안내 — 다른 키로 대체하지 않음."""
+    profile("live")
+    _write_secret(config._stockking_dir() / "live" / "secrets.env",
+                  "KIS_LIVE_APP_KEY=\nKIS_LIVE_APP_SECRET=\nKIS_LIVE_ACCOUNT_NO=\nKIS_LIVE_ACCOUNT_PRODUCT=01\n")
+    with pytest.raises(RuntimeError, match="KIS_LIVE_APP_KEY"):
+        config.require_secret("KIS_LIVE_APP_KEY")
