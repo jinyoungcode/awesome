@@ -48,9 +48,9 @@ def _kind(t: str) -> str:
     return "on_hour" if t.endswith(":00:00") else "other"
 
 
-def reconcile_day(root: Path, day: str, full: bool = False) -> dict:
+def reconcile_day(root: Path, day: str, full: bool = False, rt_folder: str = "minute_kr_rt") -> dict:
     rest_dir = root / "clean" / "minute_kr" / f"date={day}"
-    rt_dir = root / "clean" / "minute_kr_rt" / f"date={day}"
+    rt_dir = root / "clean" / rt_folder / f"date={day}"
     syms = sorted({f.name[:-7] for f in rt_dir.glob("*.csv.gz")}) if rt_dir.exists() else []
     out = {"date": day, "symbols": len(syms), "detail": [], "totals": {"bars_rest": 0, "rt_missing": 0, "rt_extra": 0,
                                                                          "price_diff": 0, "volume_diff": 0},

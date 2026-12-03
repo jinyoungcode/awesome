@@ -167,6 +167,7 @@ def main(argv=None) -> int:
     mr = sub.add_parser("minute-reconcile", help="실시간 재집계 분봉(minute_kr_rt) ↔ REST 분봉(minute_kr) 대조. KIS 호출 없음")
     mr.add_argument("--date", type=date.fromisoformat, default=date.today())
     mr.add_argument("--full", action="store_true", help="표본 상한(5) 없이 전체 불일치 목록 기록")
+    mr.add_argument("--rt-folder", default="minute_kr_rt", help="비교할 실시간 폴더 이름 (예: minute_kr_rt_rebuild)")
     ba = sub.add_parser("bars-audit", help="일봉 점검: 날짜 겹치는 두 bars.csv 비교 / T일 일봉 vs KRX 분봉. KIS 호출 없음")
     ba.add_argument("--bars", required=True, help="점검할 bars.csv")
     ba.add_argument("--other-bars", help="다른 날 만든 bars.csv (겹치는 날짜 비교: 당일 행이 나중에 바뀌는지)")
@@ -198,8 +199,8 @@ def main(argv=None) -> int:
     if a.cmd == "minute-reconcile":
         from stockking_data.minute_reconcile import reconcile_day
         root = data_root()
-        r = reconcile_day(root, a.date.isoformat(), full=a.full)
-        f = root / "clean" / "minute_kr_rt" / f"date={a.date.isoformat()}" / "_reconcile.json"
+        r = reconcile_day(root, a.date.isoformat(), full=a.full, rt_folder=a.rt_folder)
+        f = root / "clean" / a.rt_folder / f"date={a.date.isoformat()}" / "_reconcile.json"
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps(r, ensure_ascii=False, indent=2), encoding="utf-8")
         t = r["totals"]
