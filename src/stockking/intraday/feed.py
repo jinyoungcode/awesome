@@ -29,6 +29,7 @@ TR_TRADE = "H0STCNT0"                   # 국내주식 실시간 체결가
 FIELDS = ["date", "symbol", "time", "open", "high", "low", "close", "volume", "cum_value"]
 STALE_RECONNECT_SEC = 90                 # 시세·PINGPONG 모두 없으면 재접속
 MAX_SYMBOLS = 40                         # 구독 상한 실측 전 보수적 제한(체결가만)
+HOURLY_CUT_WINDOW_SEC = 10               # 정각 서버 정리로 보는 범위(:00:00~:00:10)
 CLOSE_AUCTION_LABEL = "15:32:00"
 # H0STCNT0 필드 위치(KIS 실시간 체결가): 0 종목, 1 체결시각 HHMMSS, 2 현재가, 12 체결량, 13 누적거래량, 14 누적거래대금
 F_SYMBOL, F_TIME, F_PRICE, F_VOL, F_ACC_VOL, F_ACC_VALUE = 0, 1, 2, 12, 13, 14
@@ -167,6 +168,11 @@ class RawLog:
         self._fh.close()
 
 
+def is_hourly_server_cut(hhmmss: str) -> bool:
+    """12/3 실측: KIS 서버가 매시 정각(:00:01~:00:02)에 연결을 정리한다(7/7건). 정각 10초 안의 끊김을 이 유형으로 본다."""
+    return hhmmss[3:5] == "00" and int(hhmmss[6:8]) <= HOURLY_CUT_WINDOW_SEC
+
+
 @dataclass
 class RecorderStats:
     ticks: int = 0
@@ -176,6 +182,11 @@ class RecorderStats:
     subscribe_fail: dict[str, str] = field(default_factory=dict)
     last_tick_at: float = 0.0
     down_seconds: float = 0.0          # 끊긴 뒤 재구독까지 누적(초)
+    disconnect_at: list[str] = field(default_factory=list)   # 끊긴 시각 HH:MM:SS (보충 대상 분 산출용)
+
+    @property
+    def hourly_disconnects(self) -> int:
+        return sum(1 for t in self.disconnect_at if is_hourly_server_cut(t))
 
 
 class Recorder:
@@ -264,6 +275,7 @@ class Recorder:
                         self.flush()
                 except WsClosed as e:
                     self.stats.disconnects += 1
+                    self.stats.disconnect_at.append(self._now().strftime("%H:%M:%S"))
                     down_since = time.monotonic()
                     self.raw.write("disconnect", error=str(e)[:300])
                     self._log(f"  연결 끊김: {e} — {backoff:.0f}초 뒤 재접속(끊긴 분은 채우지 않음)")

@@ -18,10 +18,22 @@ from pathlib import Path
 from .. import config
 from ..broker.kis import KisPaperClient, KisPaperCredentials
 from ..intraday import ws as wsmod
-from ..intraday.feed import MAX_SYMBOLS, Recorder, data_root, measure_subscribe_limit
+from ..intraday.feed import MAX_SYMBOLS, Recorder, data_root, is_hourly_server_cut, measure_subscribe_limit
 
 DISCONNECT_ALERT_COUNT = 3       # 총괄 12/3 기준(예시값) — 넘으면 DATA_STALE 경보 대상
 DISCONNECT_ALERT_SEC = 60
+# 12/3 분석: 7건 모두 매시 정각 서버 정리(재접속 ~1초). 이 유형은 매일 7회 생기므로 횟수 기준에서 빼고,
+# 누적 시간(60초)에는 그대로 넣는다. 끊긴 정각 분은 REST 보충 대상(backfill_minutes).
+
+
+def stale_alert(disconnect_at: list[str], down_seconds: float) -> bool:
+    unexpected = [t for t in disconnect_at if not is_hourly_server_cut(t)]
+    return len(unexpected) >= DISCONNECT_ALERT_COUNT or down_seconds > DISCONNECT_ALERT_SEC
+
+
+def backfill_minutes(disconnect_at: list[str]) -> list[str]:
+    """끊김이 걸친 분(HH:MM) — 장중 러너가 REST 당일 분봉으로 덮어쓸 대상."""
+    return sorted({t[:5] for t in disconnect_at})
 
 
 def analyze_raw(path: Path) -> dict:
@@ -41,14 +53,18 @@ def analyze_raw(path: Path) -> dict:
                 last_ping = ts
             elif k == "disconnect":
                 down_at = ts
-                events.append({"at": ts.strftime("%H:%M:%S"), "error": (r.get("error") or "")[:80],
+                events.append({"at": ts.strftime("%H:%M:%S"), "hourly": is_hourly_server_cut(ts.strftime("%H:%M:%S")),
+                               "error": (r.get("error") or "")[:80],
                                "sec_since_data": round((ts - last_data).total_seconds(), 1) if last_data else None,
                                "sec_since_pingpong": round((ts - last_ping).total_seconds(), 1) if last_ping else None})
             elif k == "connect" and down_at is not None:
                 events[-1]["reconnect_gap_sec"] = round((ts - down_at).total_seconds(), 1)
                 down_at = None
     gaps = [e.get("reconnect_gap_sec") or 0 for e in events]
+    at = [e["at"] for e in events]
     return {"file": str(path), "disconnect_count": len(events), "disconnect_total_sec": round(sum(gaps), 1),
+            "hourly_server_cuts": sum(e["hourly"] for e in events),
+            "data_stale_alert": stale_alert(at, sum(gaps)), "backfill_minutes": backfill_minutes(at),
             "disconnects": events, "data_msgs_per_hour": dict(sorted(per_hour.items()))}
 
 
@@ -102,10 +118,12 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         st = rec.stats
         print("\n사용자 중지 — 지금까지 기록 저장 완료")
-    alert = st.disconnects >= DISCONNECT_ALERT_COUNT or st.down_seconds > DISCONNECT_ALERT_SEC
+    alert = stale_alert(st.disconnect_at, st.down_seconds)
     print(json.dumps({"ticks": st.ticks, "connects": st.connects, "disconnects": st.disconnects,
+                      "hourly_server_cuts": st.hourly_disconnects,
                       "down_seconds": round(st.down_seconds, 1),
-                      "data_stale_alert": alert,   # 총괄 12/3: 하루 3회 이상 또는 누적 60초 초과 → DATA_STALE 경보 대상
+                      "data_stale_alert": alert,   # 정각 서버 정리 외 끊김 3회 이상 또는 누적 60초 초과
+                      "backfill_minutes": backfill_minutes(st.disconnect_at),
                       "subscribe_ok": len(st.subscribe_ok), "subscribe_fail": st.subscribe_fail,
                       "bars_dir": str(root / "clean" / "minute_kr_rt" / f"date={rec.day}"),
                       "raw": str(rec.raw.path)}, ensure_ascii=False, indent=2))

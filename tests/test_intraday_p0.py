@@ -216,3 +216,16 @@ def test_analyze_raw_reports_disconnect_pattern(tmp_path):
     d = out["disconnects"][0]
     assert d["at"] == "09:00:40" and d["sec_since_data"] == 10.0 and d["sec_since_pingpong"] == 20.0
     assert d["reconnect_gap_sec"] == 1.5 and out["data_msgs_per_hour"] == {"09": 3}
+
+
+def test_hourly_server_cuts_do_not_trip_stale_alert():
+    """12/3: 7건 모두 매시 정각(:00:01~02) — 횟수 경보에서 빼고 누적 시간·보충 대상 분에는 넣는다."""
+    from stockking.intraday.feed import is_hourly_server_cut
+    from stockking.ops.ws_record import backfill_minutes, stale_alert
+    cuts = ["09:00:02", "10:00:01", "11:00:01", "12:00:02", "13:00:02", "14:00:01", "15:00:01"]
+    assert all(is_hourly_server_cut(t) for t in cuts)
+    assert not is_hourly_server_cut("10:00:11") and not is_hourly_server_cut("10:30:01")
+    assert stale_alert(cuts, 7.5) is False
+    assert stale_alert(cuts, 61.0) is True                          # 누적 60초 초과는 유형과 무관하게 경보
+    assert stale_alert(cuts + ["10:12:00", "11:40:00", "13:05:00"], 10.0) is True
+    assert backfill_minutes(cuts[:2] + ["09:00:05"]) == ["09:00", "10:00"]
