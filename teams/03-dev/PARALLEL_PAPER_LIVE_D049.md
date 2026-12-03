@@ -216,3 +216,26 @@ $env:STOCKKING_ACCOUNT = "paper"
   - 최종 손절 `FINAL_STOP` 없음
   - −15% 축소는 시작을 막지 않고 사이징 배수 0.5(D-016)로 반영합니다(기존 `size_multiplier`).
 - 테스트 `tests/test_run_approval.py`: 6일째 자동 시작, 조건 위반 시 거부·알림(승인해도 거부), 첫 주 사건 시 전환 보류→총괄 확인 후 자동, 첫 주 뒤 사건은 보류 아님, 대표만 승인·live 전용, 조건 수집(킬스위치·ALERT·대사 DIFF).
+
+## 11. 실주문까지 남은 작업과 일정 (2026-12-03 기준, 총괄 질의 회신)
+완료: 프로필 분리·병합, 실계좌 키·연결 확인(읽기 전용, 3/3 통과), 원장 호출 간격·EGW00215 재시도, run_approval(D-060) 판정 로직, 입금(15만 원) 확인.
+
+| # | 남은 작업 | 내용 | 예상 |
+|---|---|---|---|
+| 1 | KisLiveClient 주문·취소·체결 조회 | 실전 TR(매수 `TTTC0012U`·매도 `TTTC0011U`·정정취소 `TTTC0013U`·일별 체결 `TTTC8001R`). **L_TECH 전용 허용 목록**으로만 열고 `LIVE_TRADING_APPROVED=False` 이면 전송 전 거부. 주문 자동 재전송 없음 | 0.5일 |
+| 2 | D-059 자동/수동 분리 | `var\live\auto_book.json`, 관문 스냅샷 15만 원 기준, 자동분만 청산(KILL·HALT·EOD), startup_check 수동 보유 제외, ledger_close live 대사(자동+수동, manual_changes) | 1.5일 |
+| 3 | L_TECH 실행 명령 | `live_tech_orders --run L1-buy/L1-sell/L2-buy/L2-sell/sweep/--status`: 영구 카운터(전송 전 기록, 감사 로그와 큰 쪽), 순서·종목·가격 규칙, X_LTECH 관문 규칙, 15:15 sweep·15:20 경보(§7) | 1일 |
+| 4 | 텔레그램 알림 | `stockking.notify`: notify.env 검사 4조건·토큰 마스킹·중복 방지, §7.9·D-060 사건 연결, `ops.notify --test` | 0.5~1일 |
+| 5 | run_approval 연결 | L_TECH·live 명령 시작 전에 `decide()` 강제. 실패 시 알림 | 0.5일 |
+| 6 | 가짜 브로커 통합 테스트 | 하루 전체 시나리오(승인→시작 조건→L1 매수→매도→sweep→마감·대사) + 장애 시나리오(5번째 주문, 킬스위치, 미체결 잔량, EGW00215, 수동 보유 공존) | 0.5~1일 |
+| 7 | 운영 절차서 | `LIVE_TECH_ORDERS.md`(대표 PC 명령 순서·확인 문구·중단 방법) | 0.5일 |
+
+- **개발 합계 약 5~6일** → 개발 완료 목표 **12/9(수)**. 단계마다 dev 에 올리고 해시를 보고합니다. `LIVE_TRADING_APPROVED` 는 계속 False 입니다.
+- **실주문 전 승인 절차**(프로그램팀이 대신할 수 없음):
+  1. 총괄·리스크실 코드 검토
+  2. 대표 main 병합 승인
+  3. `LIVE_TRADING_APPROVED=True` 승인 커밋(대표 승인 기록 포함, 별도 1줄 변경)
+  4. 대표 PC 에서 pytest·텔레그램 `--test`·`connect_check --live --readonly` 재확인
+  5. 당일 `run_approval --approve --operator 대표`(D-060 첫 1주)
+- **첫 L_TECH 1회차(매수 1주→당일 매도) 가장 빠른 날: 12/10(목)** — 12/9 개발 완료 뒤 위 1~4가 당일 끝나는 경우입니다. 검토에 하루가 더 들면 **12/11(금)** 입니다. 2회차는 다른 날·다른 종목이라 그 다음 거래일 이후입니다.
+- 일정을 늦출 수 있는 변수: 실전 TR 응답 필드 차이(첫 실행에서 확인), 15:15 sweep 실측, 텔레그램 수신 확인.
