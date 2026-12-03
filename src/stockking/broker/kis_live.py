@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import dataclass
 
 from ..config import AccountProfileMismatch, Secret, account_profile, require_secret
@@ -21,6 +22,13 @@ READ_ONLY_ALLOWED = {
     ("GET", "/uapi/domestic-stock/v1/trading/inquire-balance", TR_LIVE_BALANCE),
     ("GET", "/uapi/domestic-stock/v1/quotations/inquire-price", TR_PRICE),
 }
+
+
+# 원장(잔고·주문) TR — 12/3 실측: 토큰 발급 직후 잔고 조회가 EGW00215(원장 초당 거래건수 초과)로 2회 실패
+LEDGER_TRS = {TR_LIVE_BALANCE}
+LEDGER_MIN_INTERVAL_SEC = 1.0          # 원장 TR 은 직전 호출(토큰 포함)과 최소 1초 간격
+RATE_LIMIT_CODES = {"EGW00215", "EGW00201"}
+READ_RETRY_BACKOFF_SEC = (1.0, 2.0, 4.0, 8.0)   # 조회 TR 만 재시도(주문 TR 은 절대 자동 재전송 안 함)
 
 
 class LiveRequestRefused(PermissionError):
@@ -59,6 +67,8 @@ class KisLiveReadOnlyClient(KisPaperClient):
         if account_profile() != "live":
             raise AccountProfileMismatch("실계좌 클라이언트는 STOCKKING_ACCOUNT=live 프로세스에서만 만들 수 있습니다(D-049)")
         self._init_common(creds, transport, KIS_LIVE_BASE_URL, token_cache)
+        self._sleep = time.sleep
+        self.rate_limit_retries = 0
 
     def _headers(self, tr_id: str) -> dict:
         # 토큰 발급(실전 도메인 접속)보다 먼저 TR 을 확인 — 허용 밖 TR 이면 아무 요청도 보내지 않음
@@ -70,7 +80,19 @@ class KisLiveReadOnlyClient(KisPaperClient):
         tr = (headers or {}).get("tr_id", "")
         if (method, path, tr) not in READ_ONLY_ALLOWED:
             raise LiveRequestRefused(f"실계좌 읽기 전용: {method} {path} {tr or '(TR 없음)'} 은 허용 목록 밖이라 보내지 않습니다")
-        return super()._call(method, path, headers, body)
+        for attempt in range(len(READ_RETRY_BACKOFF_SEC) + 1):
+            if tr in LEDGER_TRS and self._last_call:
+                wait = LEDGER_MIN_INTERVAL_SEC - (time.monotonic() - self._last_call)
+                if wait > 0:
+                    self._sleep(wait)
+            res = super()._call(method, path, headers, body)
+            code = str(res.get("msg_cd") or res.get("error_code") or "")
+            if code not in RATE_LIMIT_CODES or not tr or attempt == len(READ_RETRY_BACKOFF_SEC):
+                return res
+            # 조회 TR 의 호출 한도 초과는 처리되지 않은 요청 → 기다렸다가 같은 조회를 다시 보낸다
+            self.rate_limit_retries += 1
+            self._sleep(READ_RETRY_BACKOFF_SEC[attempt])
+        return res
 
     def place_order(self, *a, **k):
         raise LiveRequestRefused("실계좌 주문은 이 클라이언트에서 항상 거부합니다(읽기 전용, D-057)")

@@ -36,6 +36,7 @@ def transport_factory(calls, balance_rt="0"):
 def client(calls, **kw):
     c = KisLiveReadOnlyClient(CREDS, transport=transport_factory(calls, **kw), token_cache=False)
     c.min_interval_sec = 0
+    c._sleep = lambda s: None
     return c
 
 
@@ -85,3 +86,80 @@ def test_connect_check_live_requires_readonly(live):
         connect_check.main(["--live"])
     with pytest.raises(ValueError):
         connect_check.main(["--live", "--readonly", "--order"])
+
+
+def test_ledger_rate_limit_backoff_and_interval(live):
+    """12/3 실측: EGW00215(원장 초당 거래건수 초과) 2회 → 백오프 재시도 후 통과. 원장 TR 은 토큰 직후 1초 간격."""
+    calls, sleeps, n = [], [], {"bal": 0}
+
+    def transport(method, url, headers, body):
+        calls.append(headers.get("tr_id", "token"))
+        if url.endswith("/oauth2/tokenP"):
+            return {"access_token": "T", "expires_in": 86400}
+        if "inquire-balance" in url:
+            n["bal"] += 1
+            if n["bal"] <= 2:
+                return {"_http_status": 500, "rt_cd": "1", "msg_cd": "EGW00215", "msg1": "원장 초당 거래건수를 초과하였습니다."}
+            return {"rt_cd": "0", "output1": [], "output2": [{"dnca_tot_amt": "150000", "tot_evlu_amt": "150000",
+                                                               "prvs_rcdl_excc_amt": "150000"}]}
+        return {"rt_cd": "0"}
+    c = KisLiveReadOnlyClient(CREDS, transport=transport, token_cache=False)
+    c.min_interval_sec = 0
+    c._sleep = sleeps.append
+    bal = c.inquire_balance()
+    assert bal["cash"] == 150_000 and c.rate_limit_retries == 2
+    assert calls == ["token", "TTTC8434R", "TTTC8434R", "TTTC8434R"]
+    assert 1.0 in sleeps and 2.0 in sleeps                                # 백오프 1초, 2초
+    assert any(0 < x <= 1.0 for x in sleeps[:1])                         # 토큰 직후 원장 TR 간격
+
+
+def test_ledger_rate_limit_gives_up_after_backoff(live):
+    def transport(method, url, headers, body):
+        if url.endswith("/oauth2/tokenP"):
+            return {"access_token": "T", "expires_in": 86400}
+        return {"rt_cd": "1", "msg_cd": "EGW00215", "msg1": "원장 초당 거래건수를 초과하였습니다."}
+    c = KisLiveReadOnlyClient(CREDS, transport=transport, token_cache=False)
+    c.min_interval_sec = 0
+    c._sleep = lambda s: None
+    with pytest.raises(RuntimeError, match="EGW00215"):
+        c.inquire_balance()
+    assert c.rate_limit_retries == 4
+
+
+def test_order_rate_limit_is_never_resent_and_needs_inquiry(tmp_path):
+    """③ 주문 경로에서 EGW00215 → 같은 주문을 다시 보내지 않음. 거부 응답이면 미접수로 기록, 통신 예외면 '미확인'으로
+    남겨 체결조회(resolve) 전까지 신규 주문을 막는다(재시도 전 주문 조회 원칙). 실계좌 주문 경로도 같은 라우터를 쓴다."""
+    from stockking.audit import Journal
+    from stockking.broker.kis import KisPaperClient, KisPaperCredentials
+    from stockking.config import TradingMode
+    from stockking.domain import AccountSnapshot
+    from stockking.execution import OrderRouter
+    from stockking.ops.recovery import scan_journal
+    from stockking.risk import RiskGate
+    sent = []
+
+    def transport(method, url, headers, body):
+        if url.endswith("/oauth2/tokenP"):
+            return {"access_token": "T", "expires_in": 86400}
+        sent.append(headers.get("tr_id"))
+        return {"_http_status": 500, "rt_cd": "1", "msg_cd": "EGW00215", "msg1": "초당 거래건수 초과"}
+    k = KisPaperClient(KisPaperCredentials(Secret("k"), Secret("s"), "12345678", "01"), transport=transport,
+                       token_cache=False)
+    k.min_interval_sec = 0
+    j = Journal(tmp_path / "j.jsonl")
+    r = OrderRouter(k, RiskGate(), j, TradingMode.PAPER)
+    acct = AccountSnapshot(1_000_000, {}, {"005930": 70_000}, 1_000_000)
+    res = r.submit(OrderRequest("005930", Side.BUY, 1, OrderType.LIMIT, 70_000), acct)
+    assert len(sent) == 1 and res.status.value == "rejected_by_broker"     # 한 번만 전송, 자동 재전송 없음
+
+    def boom(method, url, headers, body):
+        if url.endswith("/oauth2/tokenP"):
+            return {"access_token": "T", "expires_in": 86400}
+        sent.append("x")
+        raise TimeoutError("응답 없음")
+    k._transport = boom
+    o2 = OrderRequest("000660", Side.BUY, 1, OrderType.LIMIT, 70_000)
+    r.submit(o2, AccountSnapshot(1_000_000, {}, {"000660": 70_000}, 1_000_000))
+    assert sent.count("x") == 1
+    rep = scan_journal(tmp_path / "j.jsonl")
+    assert o2.client_order_id in rep.unresolved                         # 체결조회로 확인 전까지 신규 주문 차단
