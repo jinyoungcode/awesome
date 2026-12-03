@@ -662,3 +662,15 @@ def test_ws_check_reaggregates_raw(tmp_path):
     r = compare(tmp_path, "2026-12-03", [raw])
     assert r["ticks"] == 3 and r["A_eq_rest"] == 2 and r["rt_lt_A"] == 1 and r["B_eq_rest"] == 1
     assert "러너 집계" in r["verdict"]
+
+
+def test_reconcile_uses_missed_volume(tmp_path):
+    from stockking_data.minute_reconcile import reconcile_day
+    from stockking_data.store import write_csv_gz
+    F = minute_job.FIELDS + ["missed_volume", "incomplete"]
+    def bar(v, mv=""):
+        return {"date": "2026-12-04", "symbol": "005930", "time": "09:00:00", "open": 1, "high": 1, "low": 1, "close": 1,
+                "volume": v, "cum_value": "", "missed_volume": mv, "incomplete": 1 if mv else 0}
+    write_csv_gz(tmp_path / "clean/minute_kr/date=2026-12-04/005930.csv.gz", minute_job.FIELDS, [bar(100)])
+    write_csv_gz(tmp_path / "clean/minute_kr_rt/date=2026-12-04/005930.csv.gz", F, [bar(70, 30)])
+    assert reconcile_day(tmp_path, "2026-12-04")["totals"]["volume_diff"] == 0

@@ -17,6 +17,14 @@ from pathlib import Path
 INT_FIELDS = ("open", "high", "low", "close", "volume", "cum_value")
 
 
+def effective_volume(r: dict) -> int:
+    """실시간 재집계(rt) 봉의 거래량: 받은 체결 합(volume) + 서버 미전송분(missed_volume, 누적거래량 차분 기준).
+    프로그램팀 48444df 합의(12/3): 전략·백테스트·대조에는 이 값을 쓴다. REST 봉(missed_volume 칸 없음)은 volume 그대로."""
+    v = int(r["volume"])
+    mv = str(r.get("missed_volume", "") or "").strip()
+    return v + int(float(mv)) if mv else v
+
+
 def session_of(t: str) -> str:
     if t < "09:00:00":
         return "PRE_OPEN"
@@ -42,6 +50,9 @@ def load_minute(root: Path, symbol: str, start: date, end: date,
         with gzip.open(f, "rt", encoding="utf-8") as fh:
             for r in csv.DictReader(fh):
                 row = {**r, **{k: int(r[k]) for k in INT_FIELDS if r.get(k) not in (None, "")}}
+                if str(r.get("missed_volume", "") or "").strip():
+                    row["volume_received"] = row["volume"]
+                    row["volume"] = effective_volume(r)
                 row["session"] = session_of(r["time"])
                 cum = row.get("cum_value")
                 if isinstance(cum, int):
