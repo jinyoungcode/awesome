@@ -562,6 +562,7 @@ def test_minute_reconcile(tmp_path):
     t = r["totals"]
     assert (t["bars_rest"], t["rt_missing"], t["rt_extra"], t["price_diff"], t["volume_diff"]) == (3, 1, 1, 1, 0)
     assert r["match_rate_pct"] == round(1 / 3 * 100, 2)
+    assert r["by_kind"]["open"]["price_diff"] == 0 and r["by_kind"]["other"]["price_diff"] == 1
 
 
 def test_minute_loader_blank_cum_value(tmp_path):
@@ -627,3 +628,16 @@ def test_minute_reconcile_auction_label_difference(tmp_path):
     write_csv_gz(tmp_path / "clean/minute_kr_rt/date=2026-12-03/005930.csv.gz", minute_job.FIELDS, [bar("15:19:00", 100), bar("15:30:00", 101)])
     t = reconcile_day(tmp_path, "2026-12-03")["totals"]
     assert (t["rt_missing"], t["rt_extra"], t["price_diff"]) == (0, 0, 0)
+
+
+def test_minute_reconcile_by_kind_full(tmp_path):
+    from stockking_data.minute_reconcile import reconcile_day
+    from stockking_data.store import write_csv_gz
+    def bar(t, v):
+        return {"date": "2026-12-03", "symbol": "005930", "time": t, "open": 1, "high": 1, "low": 1, "close": 1, "volume": v, "cum_value": ""}
+    times = ["09:00:00", "10:00:00", "11:00:00", "10:01:00", "10:02:00", "10:03:00", "10:04:00", "10:05:00", "10:06:00"]
+    write_csv_gz(tmp_path / "clean/minute_kr/date=2026-12-03/005930.csv.gz", minute_job.FIELDS, [bar(t, 100) for t in times])
+    write_csv_gz(tmp_path / "clean/minute_kr_rt/date=2026-12-03/005930.csv.gz", minute_job.FIELDS, [bar(t, 90) for t in times])
+    r = reconcile_day(tmp_path, "2026-12-03", full=True)
+    assert r["by_kind"]["on_hour"]["rt_lower"] == 2 and r["by_kind"]["open"]["volume_diff"] == 1
+    assert len(r["detail"][0]["samples"]["volume"]) == 9

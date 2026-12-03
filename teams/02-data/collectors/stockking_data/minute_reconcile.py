@@ -40,12 +40,23 @@ def _read(f: Path) -> dict[str, dict]:
     return out
 
 
-def reconcile_day(root: Path, day: str) -> dict:
+def _kind(t: str) -> str:
+    if t == AUCTION_KEY:
+        return "auction"
+    if t == "09:00:00":
+        return "open"
+    return "on_hour" if t.endswith(":00:00") else "other"
+
+
+def reconcile_day(root: Path, day: str, full: bool = False) -> dict:
     rest_dir = root / "clean" / "minute_kr" / f"date={day}"
     rt_dir = root / "clean" / "minute_kr_rt" / f"date={day}"
     syms = sorted({f.name[:-7] for f in rt_dir.glob("*.csv.gz")}) if rt_dir.exists() else []
     out = {"date": day, "symbols": len(syms), "detail": [], "totals": {"bars_rest": 0, "rt_missing": 0, "rt_extra": 0,
-                                                                         "price_diff": 0, "volume_diff": 0}}
+                                                                         "price_diff": 0, "volume_diff": 0},
+           "by_kind": {k: {"price_diff": 0, "volume_diff": 0, "rt_lower": 0, "rt_higher": 0}
+                       for k in ("open", "on_hour", "auction", "other")}}
+    cap = None if full else 5
     for s in syms:
         rest, rt = _read(rest_dir / f"{s}.csv.gz"), _read(rt_dir / f"{s}.csv.gz")
         if not rest:
@@ -56,17 +67,24 @@ def reconcile_day(root: Path, day: str) -> dict:
         pdiff, vdiff = [], []
         for t in sorted(set(rest) & set(rt)):
             a, b = rest[t], rt[t]
+            kd = out["by_kind"][_kind(t)]
             if any(int(a[k]) != int(b[k]) for k in PRICE):
                 pdiff.append(t)
+                kd["price_diff"] += 1
             va, vb = int(a["volume"]), int(b["volume"])
             if va and abs(vb - va) / va > VOL_TOL:
-                vdiff.append(t)
+                vdiff.append({"time": t, "rest": va, "rt": vb})
+                kd["volume_diff"] += 1
+                kd["rt_lower" if vb < va else "rt_higher"] += 1
         t = out["totals"]
         t["bars_rest"] += len(rest); t["rt_missing"] += len(miss); t["rt_extra"] += len(extra)
         t["price_diff"] += len(pdiff); t["volume_diff"] += len(vdiff)
         out["detail"].append({"symbol": s, "bars_rest": len(rest), "rt_missing": len(miss), "rt_extra": len(extra),
                               "price_diff": len(pdiff), "volume_diff": len(vdiff),
-                              "samples": {"missing": miss[:5], "price": pdiff[:5], "volume": vdiff[:5]}})
+                              "samples": {"missing": miss[:cap], "price": pdiff[:cap], "volume": vdiff[:cap]}})
+    nb = {"open": 1, "on_hour": 6, "auction": 1}
+    out["note"] = ("by_kind: open=09:00 봉, on_hour=10~15시 정각 봉(하루 6개), auction=동시호가, other=나머지. "
+                   "정각·시가 봉은 하루 봉의 약 2%뿐이므로 불일치가 몰리면 정각 끊김·시가 단일가 처리 차이를 의심")
     br = out["totals"]["bars_rest"]
     out["match_rate_pct"] = round((br - out["totals"]["rt_missing"] - out["totals"]["price_diff"]) / br * 100, 2) if br else None
     return out

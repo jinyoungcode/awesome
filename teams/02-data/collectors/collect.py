@@ -166,6 +166,7 @@ def main(argv=None) -> int:
     mx.add_argument("--include-after-hours", action="store_true")
     mr = sub.add_parser("minute-reconcile", help="실시간 재집계 분봉(minute_kr_rt) ↔ REST 분봉(minute_kr) 대조. KIS 호출 없음")
     mr.add_argument("--date", type=date.fromisoformat, default=date.today())
+    mr.add_argument("--full", action="store_true", help="표본 상한(5) 없이 전체 불일치 목록 기록")
     ba = sub.add_parser("bars-audit", help="일봉 점검: 날짜 겹치는 두 bars.csv 비교 / T일 일봉 vs KRX 분봉. KIS 호출 없음")
     ba.add_argument("--bars", required=True, help="점검할 bars.csv")
     ba.add_argument("--other-bars", help="다른 날 만든 bars.csv (겹치는 날짜 비교: 당일 행이 나중에 바뀌는지)")
@@ -194,7 +195,7 @@ def main(argv=None) -> int:
     if a.cmd == "minute-reconcile":
         from stockking_data.minute_reconcile import reconcile_day
         root = data_root()
-        r = reconcile_day(root, a.date.isoformat())
+        r = reconcile_day(root, a.date.isoformat(), full=a.full)
         f = root / "clean" / "minute_kr_rt" / f"date={a.date.isoformat()}" / "_reconcile.json"
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps(r, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -233,6 +234,8 @@ def main(argv=None) -> int:
                   f"O {r['open']} H {r['high']} L {r['low']} C {r['close']} V {r['volume']} 대금 {r['value']}"))
         f = data_root() / f"daily_probe_{a.date.isoformat()}.json"
         f.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+        for k, v in r["by_kind"].items():
+            print(f"  {k}: 가격 {v['price_diff']}, 거래량 {v['volume_diff']} (rt 적음 {v['rt_lower']} / rt 많음 {v['rt_higher']})")
         print(f"상세: {f}")
         return 0
 
