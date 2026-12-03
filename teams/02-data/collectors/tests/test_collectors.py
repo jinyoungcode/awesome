@@ -641,3 +641,24 @@ def test_minute_reconcile_by_kind_full(tmp_path):
     r = reconcile_day(tmp_path, "2026-12-03", full=True)
     assert r["by_kind"]["on_hour"]["rt_lower"] == 2 and r["by_kind"]["open"]["volume_diff"] == 1
     assert len(r["detail"][0]["samples"]["volume"]) == 9
+
+
+def test_ws_check_reaggregates_raw(tmp_path):
+    from stockking_data.ws_check import compare
+    from stockking_data.store import write_csv_gz
+    def rec(t, v, ac):
+        f = ["005930", t, "100"] + ["0"] * 9 + [str(v), str(ac)] + ["0"] * 32
+        return f
+    # 한 메시지에 2건(묶음) + 1건, 09:00:59 체결은 rt가 버렸다고 가정
+    m1 = "^".join(rec("090001", 10, 10) + rec("090059", 5, 15))
+    m2 = "^".join(rec("090130", 7, 22))
+    raw = tmp_path / "raw/kis_ws_kr/date=2026-12-03/ws.jsonl"
+    raw.parent.mkdir(parents=True)
+    raw.write_text('{"m": "0|H0STCNT0|002|' + m1 + '"}\n{"m": "0|H0STCNT0|001|' + m2 + '"}\n')
+    def bar(t, v):
+        return {"date": "2026-12-03", "symbol": "005930", "time": t, "open": 1, "high": 1, "low": 1, "close": 1, "volume": v, "cum_value": ""}
+    write_csv_gz(tmp_path / "clean/minute_kr/date=2026-12-03/005930.csv.gz", minute_job.FIELDS, [bar("09:00:00", 15), bar("09:01:00", 7)])
+    write_csv_gz(tmp_path / "clean/minute_kr_rt/date=2026-12-03/005930.csv.gz", minute_job.FIELDS, [bar("09:00:00", 10), bar("09:01:00", 7)])
+    r = compare(tmp_path, "2026-12-03", [raw])
+    assert r["ticks"] == 3 and r["A_eq_rest"] == 2 and r["rt_lt_A"] == 1 and r["B_eq_rest"] == 1
+    assert "러너 집계" in r["verdict"]

@@ -175,6 +175,9 @@ def main(argv=None) -> int:
     dp.add_argument("--symbols", default="005930,025980,009150,000270")
     dp.add_argument("--date", type=date.fromisoformat, required=True)
     dp.add_argument("--with-live", action="store_true", help="실전 시세 전용 키(D-041)로도 조회")
+    wc = sub.add_parser("ws-check", help="실시간 원본(raw/kis_ws_kr) 재집계로 rt 거래량 부족 원인 판정. KIS 호출 없음")
+    wc.add_argument("--date", type=date.fromisoformat, required=True)
+    wc.add_argument("--raw-glob", default=None, help="원본 파일 패턴 (기본: <data>/raw/kis_ws_kr/**/*<날짜>* 와 date=<날짜>/**)")
     sub.add_parser("live-quotes-selftest", help="D-041 실전 시세 전용 클라이언트의 주문·잔고 거부 점검 (네트워크 없음)")
     sub.add_parser("minute-status", help="국내 1분봉 적재 현황(날짜 범위·종목 수·결측률). KIS 호출 없음")
     a = ap.parse_args(argv)
@@ -237,6 +240,26 @@ def main(argv=None) -> int:
         for k, v in r["by_kind"].items():
             print(f"  {k}: 가격 {v['price_diff']}, 거래량 {v['volume_diff']} (rt 적음 {v['rt_lower']} / rt 많음 {v['rt_higher']})")
         print(f"상세: {f}")
+        return 0
+
+    if a.cmd == "ws-check":
+        from stockking_data.ws_check import compare
+        root = data_root()
+        d = a.date.isoformat()
+        base = root / "raw" / "kis_ws_kr"
+        files = sorted(set(base.glob(a.raw_glob))) if a.raw_glob else sorted(
+            {p for p in base.rglob("*") if p.is_file() and (d in str(p) or d.replace("-", "") in str(p))})
+        if not files:
+            print(f"원본 파일을 찾지 못했습니다: {base} (--raw-glob 로 지정)")
+            return 2
+        r = compare(root, d, files)
+        out = root / "clean" / "minute_kr_rt" / f"date={d}" / "_ws_check.json"
+        out.write_text(json.dumps(r, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"원본 {r['raw_files']}개, 메시지 {r['messages']}, 체결 {r['ticks']}, 배치 오류 {r['bad_layout']}")
+        print(f"봉 {r['bars']}: A(원본 체결합)=REST {r['A_eq_rest']}, A<REST {r['A_lt_rest']}, A>REST {r['A_gt_rest']}, "
+              f"B(누적량 차분)=REST {r['B_eq_rest']}, rt=A {r['rt_eq_A']}, rt<A {r['rt_lt_A']}")
+        print(f"판정: {r['verdict']}")
+        print(f"상세: {out}")
         return 0
 
     if a.cmd == "live-quotes-selftest":
