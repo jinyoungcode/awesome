@@ -246,6 +246,7 @@ def test_missed_volume_from_cumulative_and_incomplete_minutes():
     b.add(feed.Tick("005930", "100003", 100, 1, None, 1088))
     rows = {r["time"]: r for r in b.rows("005930")}
     assert rows["09:00:00"]["missed_volume"] == 15 and rows["09:00:00"]["incomplete"] == 1
+    assert rows["09:00:00"]["volume"] == 50 + 10 + 5 + 15                      # 받은 65 + 누락 15 = 누적 차분
     assert rows["09:01:00"]["missed_volume"] == 0 and rows["09:01:00"]["incomplete"] == 0
     assert rows["10:00:00"]["incomplete"] == 1 and rows["10:00:00"]["missed_volume"] == 0
     assert b.open_base["005930"] == ("090000", 50, 1050)
