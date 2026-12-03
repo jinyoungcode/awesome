@@ -271,3 +271,17 @@ def test_rebuild_from_raw(tmp_path):
     s = out["symbols"]["005930"]
     assert s["missed_minutes"] == ["09:00", "10:00"] and s["first_tick"] == {"time": "090000", "vol": 10, "acc_vol": 10}
     assert (tmp_path / "rb" / "date=2026-12-03" / "005930.csv.gz").exists()
+
+
+def test_missed_open_auction_uses_day_open_and_flags_bar():
+    """12/3: 000660 첫 체결 32주인데 누적 58,383 → 시가 단일가 체결 미수신. 봉 시가는 STCK_OPRC, 봉은 incomplete."""
+    b = feed.BarBuilder("2026-12-03")
+    b.add(feed.Tick("000660", "090003", 201000, 32, None, 58_383, 200_000))
+    b.add(feed.Tick("000660", "090010", 200500, 5, None, 58_388, 200_000))
+    b.add(feed.Tick("005930", "090000", 100000, 400, None, 400, 100000))    # 정상 수신(첫 체결 = 누적)
+    r = b.rows("000660")[0]
+    assert (r["open"], r["high"], r["low"], r["close"]) == (200_000, 201_000, 200_000, 200_500)
+    assert r["incomplete"] == 1 and r["missed_volume"] == 0
+    assert b.rows("005930")[0]["incomplete"] == 0
+    msg = tick_msg("000660", "090003", 201000, 32, acc_vol=58383)
+    assert feed.parse_message(msg)[1][0].day_open is None                    # 시가 칸 0 → 없음 처리

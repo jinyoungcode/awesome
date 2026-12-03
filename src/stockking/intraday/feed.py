@@ -34,7 +34,7 @@ MAX_SYMBOLS = 40                         # 구독 상한 실측 전 보수적 �
 HOURLY_CUT_WINDOW_SEC = 10               # 정각 서버 정리로 보는 범위(:00:00~:00:10)
 CLOSE_AUCTION_LABEL = "15:32:00"
 # H0STCNT0 필드 위치(KIS 실시간 체결가): 0 종목, 1 체결시각 HHMMSS, 2 현재가, 12 체결량, 13 누적거래량, 14 누적거래대금
-F_SYMBOL, F_TIME, F_PRICE, F_VOL, F_ACC_VOL, F_ACC_VALUE = 0, 1, 2, 12, 13, 14
+F_SYMBOL, F_TIME, F_PRICE, F_OPEN, F_VOL, F_ACC_VOL, F_ACC_VALUE = 0, 1, 2, 7, 12, 13, 14
 
 
 def data_root() -> Path:
@@ -60,6 +60,7 @@ class Tick:
     volume: int
     acc_value: int | None
     acc_vol: int | None = None             # 누적 거래량(ACML_VOL) — 체결 누락 감지용
+    day_open: int | None = None            # 당일 시가(STCK_OPRC) — 시가 단일가 체결을 못 받았을 때 09:00 봉 시가 보정
 
 
 def parse_message(msg: str) -> tuple[str, list[Tick] | dict]:
@@ -77,8 +78,9 @@ def parse_message(msg: str) -> tuple[str, list[Tick] | dict]:
             try:
                 acc = f[F_ACC_VALUE].strip() if len(f) > F_ACC_VALUE else ""
                 av = f[F_ACC_VOL].strip() if len(f) > F_ACC_VOL else ""
+                op = f[F_OPEN].strip() if len(f) > F_OPEN else ""
                 ticks.append(Tick(f[F_SYMBOL], f[F_TIME], int(f[F_PRICE]), int(f[F_VOL]), int(acc) if acc else None,
-                                  int(av) if av else None))
+                                  int(av) if av else None, int(op) if op and int(op) > 0 else None))
             except (IndexError, ValueError):
                 continue
         return "data", ticks
@@ -122,6 +124,8 @@ class BarBuilder:
     last_acc: dict[str, int] = field(default_factory=dict)         # 종목별 직전 누적거래량
     open_base: dict[str, tuple[str, int, int]] = field(default_factory=dict)   # 첫 체결 (시각, 체결량, 누적) — 09:00 시가 확인용
     incomplete: set[str] = field(default_factory=set)             # 끊김에 걸친 분(HH:MM:00, 전 종목)
+    bars_seen_open: set[str] = field(default_factory=set)
+    incomplete_sym: set[tuple[str, str]] = field(default_factory=set)   # (종목, 분) — 첫 체결 전 누적이 앞선 봉
 
     def mark_incomplete(self, hhmmss: str) -> None:
         if session_of(hhmmss) == "CONTINUOUS":
@@ -141,14 +145,21 @@ class BarBuilder:
         if t.acc_vol is not None:
             prev = self.last_acc.get(t.symbol)
             if prev is None:
-                self.open_base[t.symbol] = (t.hhmmss, t.volume, t.acc_vol)   # 첫 체결 전 누적분은 장전 시간외 등 → 누락으로 보지 않음
+                # 첫 체결 전 누적분은 장전 시간외일 수도, 못 받은 시가 단일가 체결일 수도 있어 누락량으로 세지 않고 봉만 incomplete 표시
+                self.open_base[t.symbol] = (t.hhmmss, t.volume, t.acc_vol)
+                if t.acc_vol > t.volume:
+                    self.incomplete_sym.add((t.symbol, label))
             elif t.acc_vol > prev:
                 missed = max(0, t.acc_vol - prev - t.volume)
             if prev is None or t.acc_vol > prev:
                 self.last_acc[t.symbol] = t.acc_vol
         b = self.bars.setdefault(t.symbol, {}).get(label)
         if b is None:
-            self.bars[t.symbol][label] = Bar(t.price, t.price, t.price, t.price, t.volume, t.acc_value, missed)
+            o = t.price
+            if label == "09:00:00" and t.day_open and t.symbol not in self.bars_seen_open:
+                o = t.day_open                     # 12/3: 000660·055550·051910 시가 단일가 체결 미수신 → 당일 시가로 봉 시가
+            self.bars_seen_open.add(t.symbol)
+            self.bars[t.symbol][label] = Bar(o, max(o, t.price), min(o, t.price), t.price, t.volume, t.acc_value, missed)
         else:
             b.missed_volume += missed
             b.high, b.low, b.close = max(b.high, t.price), min(b.low, t.price), t.price
@@ -161,7 +172,7 @@ class BarBuilder:
         return [{"date": self.day, "symbol": symbol, "time": k, "open": b.open, "high": b.high, "low": b.low,
                  "close": b.close, "volume": b.volume, "cum_value": "" if b.cum_value is None else b.cum_value,
                  "missed_volume": b.missed_volume,
-                 "incomplete": int(b.missed_volume > 0 or k in self.incomplete)}
+                 "incomplete": int(b.missed_volume > 0 or k in self.incomplete or (symbol, k) in self.incomplete_sym)}
                 for k, b in sorted(self.bars.get(symbol, {}).items())]
 
 
