@@ -26,7 +26,9 @@ KST = timezone(timedelta(hours=9))
 PAPER_WS_URI = "ws://ops.koreainvestment.com:31000"
 _LIVE_WS_MARKERS = (":21000",)          # 실전 웹소켓 — 코드에서 거부 목록으로만 사용
 TR_TRADE = "H0STCNT0"                   # 국내주식 실시간 체결가
-FIELDS = ["date", "symbol", "time", "open", "high", "low", "close", "volume", "cum_value"]
+FIELDS = ["date", "symbol", "time", "open", "high", "low", "close", "volume", "cum_value", "missed_volume", "incomplete"]
+# missed_volume: 누적거래량(ACML_VOL) 증가분 − 받은 체결량 합 → 받지 못한 체결량(12/3 대조의 'rt 적음' 진단·보정용)
+# incomplete: 1 = 끊김 구간에 걸친 분이거나 missed_volume>0 → REST 보충 대상(자료팀 제안 ①)
 STALE_RECONNECT_SEC = 90                 # 시세·PINGPONG 모두 없으면 재접속
 MAX_SYMBOLS = 40                         # 구독 상한 실측 전 보수적 제한(체결가만)
 HOURLY_CUT_WINDOW_SEC = 10               # 정각 서버 정리로 보는 범위(:00:00~:00:10)
@@ -57,6 +59,7 @@ class Tick:
     price: int
     volume: int
     acc_value: int | None
+    acc_vol: int | None = None             # 누적 거래량(ACML_VOL) — 체결 누락 감지용
 
 
 def parse_message(msg: str) -> tuple[str, list[Tick] | dict]:
@@ -73,7 +76,9 @@ def parse_message(msg: str) -> tuple[str, list[Tick] | dict]:
             f = vals[i * per:(i + 1) * per]
             try:
                 acc = f[F_ACC_VALUE].strip() if len(f) > F_ACC_VALUE else ""
-                ticks.append(Tick(f[F_SYMBOL], f[F_TIME], int(f[F_PRICE]), int(f[F_VOL]), int(acc) if acc else None))
+                av = f[F_ACC_VOL].strip() if len(f) > F_ACC_VOL else ""
+                ticks.append(Tick(f[F_SYMBOL], f[F_TIME], int(f[F_PRICE]), int(f[F_VOL]), int(acc) if acc else None,
+                                  int(av) if av else None))
             except (IndexError, ValueError):
                 continue
         return "data", ticks
@@ -106,6 +111,7 @@ class Bar:
     close: int
     volume: int
     cum_value: int | None
+    missed_volume: int = 0
 
 
 @dataclass
@@ -113,6 +119,15 @@ class BarBuilder:
     """종목·분(구간 시작) → Bar. 틱이 없는 분은 만들지 않는다."""
     day: str                                             # YYYY-MM-DD
     bars: dict[str, dict[str, Bar]] = field(default_factory=dict)
+    last_acc: dict[str, int] = field(default_factory=dict)         # 종목별 직전 누적거래량
+    open_base: dict[str, tuple[str, int, int]] = field(default_factory=dict)   # 첫 체결 (시각, 체결량, 누적) — 09:00 시가 확인용
+    incomplete: set[str] = field(default_factory=set)             # 끊김에 걸친 분(HH:MM:00, 전 종목)
+
+    def mark_incomplete(self, hhmmss: str) -> None:
+        if session_of(hhmmss) == "CONTINUOUS":
+            self.incomplete.add(f"{hhmmss[:2]}:{hhmmss[2:4]}:00")
+        elif session_of(hhmmss) == "CLOSE_AUCTION":
+            self.incomplete.add(CLOSE_AUCTION_LABEL)
 
     def add(self, t: Tick) -> str | None:
         sess = session_of(t.hhmmss)
@@ -122,10 +137,20 @@ class BarBuilder:
             label = CLOSE_AUCTION_LABEL
         else:
             return None
+        missed = 0
+        if t.acc_vol is not None:
+            prev = self.last_acc.get(t.symbol)
+            if prev is None:
+                self.open_base[t.symbol] = (t.hhmmss, t.volume, t.acc_vol)   # 첫 체결 전 누적분은 장전 시간외 등 → 누락으로 보지 않음
+            elif t.acc_vol > prev:
+                missed = max(0, t.acc_vol - prev - t.volume)
+            if prev is None or t.acc_vol > prev:
+                self.last_acc[t.symbol] = t.acc_vol
         b = self.bars.setdefault(t.symbol, {}).get(label)
         if b is None:
-            self.bars[t.symbol][label] = Bar(t.price, t.price, t.price, t.price, t.volume, t.acc_value)
+            self.bars[t.symbol][label] = Bar(t.price, t.price, t.price, t.price, t.volume, t.acc_value, missed)
         else:
+            b.missed_volume += missed
             b.high, b.low, b.close = max(b.high, t.price), min(b.low, t.price), t.price
             b.volume += t.volume
             if t.acc_value is not None:
@@ -134,7 +159,9 @@ class BarBuilder:
 
     def rows(self, symbol: str) -> list[dict]:
         return [{"date": self.day, "symbol": symbol, "time": k, "open": b.open, "high": b.high, "low": b.low,
-                 "close": b.close, "volume": b.volume, "cum_value": "" if b.cum_value is None else b.cum_value}
+                 "close": b.close, "volume": b.volume, "cum_value": "" if b.cum_value is None else b.cum_value,
+                 "missed_volume": b.missed_volume,
+                 "incomplete": int(b.missed_volume > 0 or k in self.incomplete)}
                 for k, b in sorted(self.bars.get(symbol, {}).items())]
 
 
@@ -232,6 +259,13 @@ class Recorder:
         else:
             self.raw.write("other", msg=msg[:500])
 
+    def _mark_gap(self, start, end) -> None:
+        """끊긴 시각 ~ 재구독 시각에 걸친 모든 분을 incomplete 로 표시(전 종목)."""
+        t = start.replace(second=0, microsecond=0)
+        while t <= end:
+            self.bars.mark_incomplete(t.strftime("%H%M%S"))
+            t += timedelta(minutes=1)
+
     def flush(self, force: bool = False) -> None:
         if not force and time.monotonic() - self._last_flush < 10:
             return
@@ -262,6 +296,7 @@ class Recorder:
                     if down_since is not None:
                         self.stats.down_seconds += time.monotonic() - down_since
                         down_since = None
+                        self._mark_gap(down_wall, self._now())
                     backoff = 1.0
                     last_msg = time.monotonic()
                     while self._now().strftime("%H%M") < until_hhmm:
@@ -277,6 +312,7 @@ class Recorder:
                     self.stats.disconnects += 1
                     self.stats.disconnect_at.append(self._now().strftime("%H:%M:%S"))
                     down_since = time.monotonic()
+                    down_wall = self._now()
                     self.raw.write("disconnect", error=str(e)[:300])
                     self._log(f"  연결 끊김: {e} — {backoff:.0f}초 뒤 재접속(끊긴 분은 채우지 않음)")
                     self._sleep(backoff)

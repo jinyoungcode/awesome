@@ -17,11 +17,11 @@ ROOT = Path(__file__).resolve().parents[1]
 KEY = Secret("APPROVAL-KEY-SECRET")
 
 
-def tick_msg(sym, hhmmss, price, vol, acc_value="", n=1, extra=None):
+def tick_msg(sym, hhmmss, price, vol, acc_value="", n=1, extra=None, acc_vol=0):
     """H0STCNT0 형식: 0|TR|건수|필드^필드… (46칸 중 앞 15칸만 의미, 나머지 0)."""
     def rec(s, t, p, v, a):
         f = ["0"] * 46
-        f[0], f[1], f[2], f[12], f[13], f[14] = s, t, str(p), str(v), "0", str(a)
+        f[0], f[1], f[2], f[12], f[13], f[14] = s, t, str(p), str(v), str(acc_vol), str(a)
         return f
     recs = [rec(sym, hhmmss, price, vol, acc_value)] + (extra or [])
     return f"0|H0STCNT0|{n:03d}|" + "^".join(x for r in recs for x in r)
@@ -29,7 +29,7 @@ def tick_msg(sym, hhmmss, price, vol, acc_value="", n=1, extra=None):
 
 def test_parse_message_kinds():
     k, ticks = feed.parse_message(tick_msg("005930", "090001", 182500, 10, 1_000_000))
-    assert k == "data" and ticks == [feed.Tick("005930", "090001", 182500, 10, 1_000_000)]
+    assert k == "data" and ticks == [feed.Tick("005930", "090001", 182500, 10, 1_000_000, 0)]
     two = ["000660", "090002", "100000"] + ["0"] * 9 + ["5", "0", ""] + ["0"] * 31
     k, ticks = feed.parse_message(tick_msg("005930", "090001", 182500, 10, n=2, extra=[two]))
     assert [t.symbol for t in ticks] == ["005930", "000660"] and ticks[1].acc_value is None
@@ -47,7 +47,8 @@ def test_bar_builder_interval_start_auction_and_gaps():
     rows = b.rows("005930")
     assert [r["time"] for r in rows] == ["09:00:00", "09:02:00", "15:19:00", "15:32:00"]
     assert rows[0] | {} == {"date": "2026-12-03", "symbol": "005930", "time": "09:00:00", "open": 182500,
-                           "high": 183000, "low": 182000, "close": 182000, "volume": 17, "cum_value": 7}
+                           "high": 183000, "low": 182000, "close": 182000, "volume": 17, "cum_value": 7,
+                           "missed_volume": 0, "incomplete": 0}
     assert rows[-1]["close"] == 191700 and rows[-1]["volume"] == 100   # 동시호가 1행(15:32:00), 시간외 제외
     assert [feed.session_of(x) for x in ("085959", "090000", "151959", "152000", "153959", "154000")] == \
         ["PRE_OPEN", "CONTINUOUS", "CONTINUOUS", "CLOSE_AUCTION", "CLOSE_AUCTION", "AFTER_HOURS"]
@@ -229,3 +230,44 @@ def test_hourly_server_cuts_do_not_trip_stale_alert():
     assert stale_alert(cuts, 61.0) is True                          # 누적 60초 초과는 유형과 무관하게 경보
     assert stale_alert(cuts + ["10:12:00", "11:40:00", "13:05:00"], 10.0) is True
     assert backfill_minutes(cuts[:2] + ["09:00:05"]) == ["09:00", "10:00"]
+
+
+def test_missed_volume_from_cumulative_and_incomplete_minutes():
+    """자료팀 12/3 대조: 불일치가 전부 'rt 적음' → 누적거래량(ACML_VOL) 증가분과 받은 체결량 차이로 누락을 센다."""
+    b = feed.BarBuilder("2026-12-03")
+    seq = [("090000", 50, 1050),    # 첫 체결: 이전 1000 은 장전 시간외 등 → 누락 아님
+           ("090010", 10, 1060),
+           ("090020", 5, 1080),     # 1060→1080 인데 5만 받음 → 15 누락
+           ("090105", 7, 1087),
+           ("090106", 3, 1087)]     # 누적이 그대로(순서 뒤바뀜 등) → 누락으로 세지 않음
+    for t, v, acc in seq:
+        b.add(feed.Tick("005930", t, 100, v, None, acc))
+    b.mark_incomplete("100001")
+    b.add(feed.Tick("005930", "100003", 100, 1, None, 1088))
+    rows = {r["time"]: r for r in b.rows("005930")}
+    assert rows["09:00:00"]["missed_volume"] == 15 and rows["09:00:00"]["incomplete"] == 1
+    assert rows["09:01:00"]["missed_volume"] == 0 and rows["09:01:00"]["incomplete"] == 0
+    assert rows["10:00:00"]["incomplete"] == 1 and rows["10:00:00"]["missed_volume"] == 0
+    assert b.open_base["005930"] == ("090000", 50, 1050)
+
+
+def test_rebuild_from_raw(tmp_path):
+    import gzip as gz
+    from stockking.ops.ws_record import rebuild_from_raw
+    p = tmp_path / "raw.jsonl.gz"
+    rows = [("09:00:00.000", "connect", {}),
+            ("09:00:00.500", "data", {"msg": tick_msg("005930", "090000", 100, 10, acc_vol=10, n=2,
+                                                       extra=[["000660", "090000", "200"] + ["0"] * 9 + ["4", "4", ""] + ["0"] * 31])}),
+            ("09:00:30.000", "data", {"msg": tick_msg("005930", "090030", 101, 2, acc_vol=20)}),     # 8 누락
+            ("10:00:01.000", "disconnect", {"error": "no close frame"}),
+            ("10:00:02.100", "connect", {}),
+            ("10:00:05.000", "data", {"msg": tick_msg("005930", "100005", 102, 1, acc_vol=30)})]   # 9 누락
+    with gz.open(p, "wt", encoding="utf-8") as fh:
+        for t, k, extra in rows:
+            fh.write(json.dumps({"ts": f"2026-12-03T{t}+09:00", "kind": k, **extra}) + "\n")
+    out = rebuild_from_raw([p], tmp_path / "rb")
+    assert out["data_msgs"] == 3 and out["ticks"] == 4 and out["missed_volume_total"] == 17
+    assert out["incomplete_minutes"] == ["10:00"]
+    s = out["symbols"]["005930"]
+    assert s["missed_minutes"] == ["09:00", "10:00"] and s["first_tick"] == {"time": "090000", "vol": 10, "acc_vol": 10}
+    assert (tmp_path / "rb" / "date=2026-12-03" / "005930.csv.gz").exists()

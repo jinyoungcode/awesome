@@ -68,6 +68,54 @@ def analyze_raw(path: Path) -> dict:
             "disconnects": events, "data_msgs_per_hour": dict(sorted(per_hour.items()))}
 
 
+def rebuild_from_raw(paths: list[Path], out_dir: Path | None) -> dict:
+    """원문(raw) 재집계(읽기 전용 입력): 같은 파서·분봉 규칙으로 다시 만들고, 누적거래량으로 받지 못한 체결량을 센다.
+    out_dir 를 주면 그 폴더에 종목별 csv.gz 를 쓴다(원래 minute_kr_rt 는 건드리지 않음)."""
+    import gzip
+    from datetime import datetime, timedelta
+    from ..intraday.feed import BarBuilder, parse_message, write_csv_gz
+    day, bars, msgs, ticks, down_at = None, None, 0, 0, None
+    for path in sorted(paths):
+        with gzip.open(path, "rt", encoding="utf-8") as fh:
+            for line in fh:
+                r = json.loads(line)
+                ts, k = datetime.fromisoformat(r["ts"]), r.get("kind")
+                if bars is None:
+                    day = ts.strftime("%Y-%m-%d")
+                    bars = BarBuilder(day)
+                if k == "data":
+                    kind, got = parse_message(r.get("msg") or "")
+                    if kind == "data":
+                        msgs += 1
+                        ticks += len(got)
+                        for t in got:
+                            bars.add(t)
+                elif k == "disconnect":
+                    down_at = ts
+                elif k == "connect" and down_at is not None:
+                    t = down_at.replace(second=0, microsecond=0)
+                    while t <= ts:
+                        bars.mark_incomplete(t.strftime("%H%M%S"))
+                        t += timedelta(minutes=1)
+                    down_at = None
+    if bars is None:
+        return {"error": "원문에 기록 없음"}
+    per_sym = {}
+    for sym in sorted(bars.bars):
+        rows = bars.rows(sym)
+        if out_dir is not None:
+            write_csv_gz(out_dir / f"date={day}" / f"{sym}.csv.gz", rows)
+        miss = [r for r in rows if r["missed_volume"]]
+        per_sym[sym] = {"bars": len(rows), "volume": sum(r["volume"] for r in rows),
+                        "missed_volume": sum(r["missed_volume"] for r in rows),
+                        "missed_minutes": [r["time"][:5] for r in miss][:20],
+                        "first_tick": dict(zip(("time", "vol", "acc_vol"), bars.open_base.get(sym, ())))}
+    return {"date": day, "files": [str(p) for p in sorted(paths)], "data_msgs": msgs, "ticks": ticks,
+            "missed_volume_total": sum(v["missed_volume"] for v in per_sym.values()),
+            "incomplete_minutes": sorted(m[:5] for m in bars.incomplete),
+            "out_dir": str(out_dir / f"date={day}") if out_dir else None, "symbols": per_sym}
+
+
 def _symbols(a) -> list[str]:
     raw = a.symbols.split(",") if a.symbols else Path(a.symbols_file).read_text(encoding="utf-8-sig").split()
     out = []
@@ -86,10 +134,17 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--symbols", help="005930,000660,…")
     g.add_argument("--symbols-file", help="한 줄에 종목코드 하나(첫 칸)")
     g.add_argument("--analyze", metavar="RAW_JSONL_GZ", help="기록 원문 분석: 끊김 시각·직전 수신 간격·재접속 공백(접속 없음)")
+    g.add_argument("--rebuild", nargs="+", metavar="RAW_JSONL_GZ",
+                   help="원문 재집계: 분봉을 다시 만들어 minute_kr_rt_rebuild 에 쓰고 받지 못한 체결량(누적거래량 기준) 보고(접속 없음)")
     ap.add_argument("--until", default="1540", help="기록 종료 시각 HHMM (기본 15:40)")
     ap.add_argument("--measure-subscribe-limit", action="store_true", help="구독 상한 1→20→41→42 실측만 하고 종료")
     ap.add_argument("--data-root", help="기본 STOCKKING_DATA_ROOT 또는 %%USERPROFILE%%\\stockking-data")
     a = ap.parse_args(argv)
+    if a.rebuild:
+        root = Path(a.data_root) if a.data_root else data_root()
+        out = rebuild_from_raw([Path(p) for p in a.rebuild], root / "clean" / "minute_kr_rt_rebuild")
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
     if a.analyze:
         print(json.dumps(analyze_raw(Path(a.analyze)), ensure_ascii=False, indent=2))
         return 0
