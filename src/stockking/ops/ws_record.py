@@ -20,6 +20,37 @@ from ..broker.kis import KisPaperClient, KisPaperCredentials
 from ..intraday import ws as wsmod
 from ..intraday.feed import MAX_SYMBOLS, Recorder, data_root, measure_subscribe_limit
 
+DISCONNECT_ALERT_COUNT = 3       # 총괄 12/3 기준(예시값) — 넘으면 DATA_STALE 경보 대상
+DISCONNECT_ALERT_SEC = 60
+
+
+def analyze_raw(path: Path) -> dict:
+    """끊김 진단(읽기 전용): 각 끊김 시각, 직전 시세·PINGPONG 이후 경과, 재접속까지 공백, 시간대별 시세 메시지 수."""
+    import gzip
+    from datetime import datetime
+    last_data = last_ping = down_at = None
+    events, per_hour = [], {}
+    with gzip.open(path, "rt", encoding="utf-8") as fh:
+        for line in fh:
+            r = json.loads(line)
+            ts, k = datetime.fromisoformat(r["ts"]), r.get("kind")
+            if k == "data":
+                last_data = ts
+                per_hour[ts.strftime("%H")] = per_hour.get(ts.strftime("%H"), 0) + 1
+            elif k == "pingpong" or (k == "other" and "PINGPONG" in (r.get("msg") or "")):
+                last_ping = ts
+            elif k == "disconnect":
+                down_at = ts
+                events.append({"at": ts.strftime("%H:%M:%S"), "error": (r.get("error") or "")[:80],
+                               "sec_since_data": round((ts - last_data).total_seconds(), 1) if last_data else None,
+                               "sec_since_pingpong": round((ts - last_ping).total_seconds(), 1) if last_ping else None})
+            elif k == "connect" and down_at is not None:
+                events[-1]["reconnect_gap_sec"] = round((ts - down_at).total_seconds(), 1)
+                down_at = None
+    gaps = [e.get("reconnect_gap_sec") or 0 for e in events]
+    return {"file": str(path), "disconnect_count": len(events), "disconnect_total_sec": round(sum(gaps), 1),
+            "disconnects": events, "data_msgs_per_hour": dict(sorted(per_hour.items()))}
+
 
 def _symbols(a) -> list[str]:
     raw = a.symbols.split(",") if a.symbols else Path(a.symbols_file).read_text(encoding="utf-8-sig").split()
@@ -38,10 +69,14 @@ def main(argv: list[str] | None = None) -> int:
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--symbols", help="005930,000660,…")
     g.add_argument("--symbols-file", help="한 줄에 종목코드 하나(첫 칸)")
+    g.add_argument("--analyze", metavar="RAW_JSONL_GZ", help="기록 원문 분석: 끊김 시각·직전 수신 간격·재접속 공백(접속 없음)")
     ap.add_argument("--until", default="1540", help="기록 종료 시각 HHMM (기본 15:40)")
     ap.add_argument("--measure-subscribe-limit", action="store_true", help="구독 상한 1→20→41→42 실측만 하고 종료")
     ap.add_argument("--data-root", help="기본 STOCKKING_DATA_ROOT 또는 %%USERPROFILE%%\\stockking-data")
     a = ap.parse_args(argv)
+    if a.analyze:
+        print(json.dumps(analyze_raw(Path(a.analyze)), ensure_ascii=False, indent=2))
+        return 0
     if config.resolve_mode() is not config.TradingMode.PAPER:
         raise PermissionError("시세 기록은 모의(PAPER) 모드에서만 실행합니다")
     syms = _symbols(a)
@@ -67,7 +102,10 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         st = rec.stats
         print("\n사용자 중지 — 지금까지 기록 저장 완료")
+    alert = st.disconnects >= DISCONNECT_ALERT_COUNT or st.down_seconds > DISCONNECT_ALERT_SEC
     print(json.dumps({"ticks": st.ticks, "connects": st.connects, "disconnects": st.disconnects,
+                      "down_seconds": round(st.down_seconds, 1),
+                      "data_stale_alert": alert,   # 총괄 12/3: 하루 3회 이상 또는 누적 60초 초과 → DATA_STALE 경보 대상
                       "subscribe_ok": len(st.subscribe_ok), "subscribe_fail": st.subscribe_fail,
                       "bars_dir": str(root / "clean" / "minute_kr_rt" / f"date={rec.day}"),
                       "raw": str(rec.raw.path)}, ensure_ascii=False, indent=2))

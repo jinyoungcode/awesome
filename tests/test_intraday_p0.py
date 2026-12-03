@@ -199,3 +199,20 @@ def test_ws_wrapper_round_trip_with_real_library():
         server.shutdown()
     with pytest.raises(WsClosed):
         wsmod.connect("ws://127.0.0.1:1")
+
+
+def test_analyze_raw_reports_disconnect_pattern(tmp_path):
+    import gzip as gz
+    from stockking.ops.ws_record import analyze_raw
+    p = tmp_path / "raw.jsonl.gz"
+    rows = [("09:00:00", "connect"), ("09:00:01", "data"), ("09:00:20", "pingpong"), ("09:00:30", "data"),
+            ("09:00:40", "disconnect"), ("09:00:41.5", "connect"), ("09:01:00", "data")]
+    with gz.open(p, "wt", encoding="utf-8") as fh:
+        for t, k in rows:
+            fh.write(json.dumps({"ts": f"2026-12-03T{t}+09:00", "kind": k,
+                                 **({"error": "no close frame received or sent"} if k == "disconnect" else {})}) + "\n")
+    out = analyze_raw(p)
+    assert out["disconnect_count"] == 1 and out["disconnect_total_sec"] == 1.5
+    d = out["disconnects"][0]
+    assert d["at"] == "09:00:40" and d["sec_since_data"] == 10.0 and d["sec_since_pingpong"] == 20.0
+    assert d["reconnect_gap_sec"] == 1.5 and out["data_msgs_per_hour"] == {"09": 3}

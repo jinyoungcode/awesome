@@ -175,6 +175,7 @@ class RecorderStats:
     subscribe_ok: list[str] = field(default_factory=list)
     subscribe_fail: dict[str, str] = field(default_factory=dict)
     last_tick_at: float = 0.0
+    down_seconds: float = 0.0          # 끊긴 뒤 재구독까지 누적(초)
 
 
 class Recorder:
@@ -210,6 +211,7 @@ class Recorder:
             self.raw.write("data", msg=msg)
         elif kind == "pingpong":
             ws.send(msg)                                          # KIS PINGPONG 은 그대로 돌려줘야 연결 유지
+            self.raw.write("pingpong")                            # 끊김 진단용(직전 PINGPONG 이후 경과)
         elif kind == "control":
             h, b = payload.get("header") or {}, payload.get("body") or {}
             sym, ok = h.get("tr_key", ""), str(b.get("rt_cd", "")) == "0"
@@ -231,6 +233,7 @@ class Recorder:
     def run(self, until_hhmm: str = "1540", max_backoff: float = 30.0) -> RecorderStats:
         from .ws import WsClosed
         backoff = 1.0
+        down_since: float | None = None
         try:
             while self._now().strftime("%H%M") < until_hhmm:
                 try:
@@ -245,6 +248,9 @@ class Recorder:
                 self.raw.write("connect", symbols=len(self.symbols))
                 try:
                     self._subscribe_all(ws)
+                    if down_since is not None:
+                        self.stats.down_seconds += time.monotonic() - down_since
+                        down_since = None
                     backoff = 1.0
                     last_msg = time.monotonic()
                     while self._now().strftime("%H%M") < until_hhmm:
@@ -258,6 +264,7 @@ class Recorder:
                         self.flush()
                 except WsClosed as e:
                     self.stats.disconnects += 1
+                    down_since = time.monotonic()
                     self.raw.write("disconnect", error=str(e)[:300])
                     self._log(f"  연결 끊김: {e} — {backoff:.0f}초 뒤 재접속(끊긴 분은 채우지 않음)")
                     self._sleep(backoff)
