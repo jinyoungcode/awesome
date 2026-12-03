@@ -21,11 +21,23 @@ VOL_TOL = 0.01
 PRICE = ("open", "high", "low", "close")
 
 
+AUCTION_KEY = "CLOSE_AUCTION"
+
+
 def _read(f: Path) -> dict[str, dict]:
+    """연속매매 봉은 시각으로, 장 마감 동시호가 봉은 시각과 상관없이 하나의 키(CLOSE_AUCTION)로 맞춘다.
+    (12/3 실측: REST는 15:32:00, 실시간 재집계는 15:30:00으로 표기 — 같은 체결)"""
     if not f.exists():
         return {}
+    out: dict[str, dict] = {}
     with gzip.open(f, "rt", encoding="utf-8") as fh:
-        return {r["time"]: r for r in csv.DictReader(fh) if session_of(r["time"]) in ("CONTINUOUS", "CLOSE_AUCTION")}
+        for r in csv.DictReader(fh):
+            ss = session_of(r["time"])
+            if ss == "CONTINUOUS":
+                out[r["time"]] = r
+            elif ss == "CLOSE_AUCTION":
+                out[AUCTION_KEY] = r
+    return out
 
 
 def reconcile_day(root: Path, day: str) -> dict:

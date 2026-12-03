@@ -616,3 +616,14 @@ def test_bars_audit_overlap_and_minute(tmp_path):
     r = audit(tmp_path / "a.csv", tmp_path / "b.csv", date(2026, 11, 30), tmp_path)
     assert r["overlap"]["diff_rows"] == 1 and r["overlap"]["field_counts"]["close"] == 1
     assert r["minute"]["diff_rows"] == 1 and r["minute"]["samples"][0]["close_gap_pct"] == round((189200 / 191700 - 1) * 100, 3)
+
+
+def test_minute_reconcile_auction_label_difference(tmp_path):
+    from stockking_data.minute_reconcile import reconcile_day
+    from stockking_data.store import write_csv_gz
+    def bar(t, c):
+        return {"date": "2026-12-03", "symbol": "005930", "time": t, "open": c, "high": c, "low": c, "close": c, "volume": 10, "cum_value": ""}
+    write_csv_gz(tmp_path / "clean/minute_kr/date=2026-12-03/005930.csv.gz", minute_job.FIELDS, [bar("15:19:00", 100), bar("15:32:00", 101)])
+    write_csv_gz(tmp_path / "clean/minute_kr_rt/date=2026-12-03/005930.csv.gz", minute_job.FIELDS, [bar("15:19:00", 100), bar("15:30:00", 101)])
+    t = reconcile_day(tmp_path, "2026-12-03")["totals"]
+    assert (t["rt_missing"], t["rt_extra"], t["price_diff"]) == (0, 0, 0)
