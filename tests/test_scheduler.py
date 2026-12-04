@@ -125,3 +125,21 @@ def test_account_env_removed(monkeypatch):
     sch.run_job("cancel", today=FRI, now=datetime(2026, 12, 4, 15, 15))
     assert "STOCKKING_ACCOUNT" not in seen and seen["PYTHONUTF8"] == "1"
     assert os.environ["STOCKKING_ACCOUNT"] == "live"
+
+
+def test_done_marker_blocks_second_run_same_day(_dirs):
+    """스케줄러가 정상 완료한 작업을 PC 세션이 '안 돈 줄 알고' 다시 돌려도 실행되지 않는다(잠금은 실행 중에만 막음)."""
+    ran = []
+    now = datetime(2026, 12, 4, 15, 45)
+    assert sch.run_job("close", today=FRI, now=now, runner=lambda s: ran.append(1) or 0) == 0
+    n = len(ran)
+    assert sch.run_job("close", today=FRI, now=now, runner=lambda s: ran.append(1) or 0) == 0 and len(ran) == n
+    assert sch.run_job("close", today=FRI, now=now, runner=lambda s: ran.append(1) or 0, force=True) == 0
+    assert len(ran) == 2 * n
+
+
+def test_failed_run_can_be_retried(_dirs):
+    now = datetime(2026, 12, 4, 15, 45)
+    assert sch.run_job("close", today=FRI, now=now, runner=lambda s: 1) == 1
+    assert not sch.done_marker("close", FRI).exists()
+    assert sch.run_job("close", today=FRI, now=now, runner=lambda s: 0) == 0

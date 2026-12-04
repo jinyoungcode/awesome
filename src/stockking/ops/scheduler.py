@@ -234,6 +234,11 @@ def acquire_job_lock(job: str, now: datetime | None = None) -> Path | None:
     return None
 
 
+def done_marker(job: str, day: date) -> Path:
+    """정상 완료 표시 — 스케줄러와 세션의 대신 실행(scheduler run)이 같은 날 같은 작업을 두 번 하지 않게."""
+    return ops_log_dir() / f"DONE_{day:%Y%m%d}_{job}"
+
+
 def write_alert(job: str, day: date, lines: list[str]) -> Path:
     f = ops_log_dir() / f"ALERT_{day:%Y%m%d}_{job}.txt"
     f.write_text("\n".join([f"{datetime.now():%Y-%m-%d %H:%M:%S} 작업 {job} 확인 필요"] + lines) + "\n", encoding="utf-8")
@@ -264,7 +269,7 @@ class _Tee:
 
 
 def run_job(job: str, today: date | None = None, now: datetime | None = None, what_if: bool = False,
-            runner=None, operator: str = "대표") -> int:
+            runner=None, operator: str = "대표", force: bool = False) -> int:
     now = now or datetime.now()
     today = today or now.date()
     hol = holidays()
@@ -280,6 +285,10 @@ def run_job(job: str, today: date | None = None, now: datetime | None = None, wh
         log("  " + msg)
         write_alert(job, today, [msg])
         return 1
+    done = done_marker(job, today)
+    if done.exists() and not force and not what_if:
+        log(f"  오늘 이미 정상 완료({done.read_text(encoding='utf-8').strip()}) — 다시 실행하지 않음(--force 로만)")
+        return 0
     plan = build_plan(job, today, operator)
     for n in plan.notes:
         log(f"  참고: {n}")
@@ -316,6 +325,7 @@ def run_job(job: str, today: date | None = None, now: datetime | None = None, wh
         for f in failures:
             log(f"  - {f}")
         return 1
+    done.write_text(f"{datetime.now():%H:%M:%S} pid {os.getpid()}", encoding="utf-8")
     log(f"\n== {job}: 모두 정상 ==")
     return 0
 
@@ -339,6 +349,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("job", choices=sorted(DEADLINES))
     r.add_argument("--what-if", action="store_true", help="실행할 명령만 출력(아무것도 실행하지 않음)")
     r.add_argument("--date", type=date.fromisoformat, help="미리보기용 날짜")
+    r.add_argument("--force", action="store_true", help="오늘 이미 정상 완료된 작업도 다시 실행(확인 뒤에만)")
     t = sub.add_parser("trading-day")
     t.add_argument("day", nargs="?", type=date.fromisoformat, default=date.today())
     a = ap.parse_args(argv)
@@ -346,7 +357,7 @@ def main(argv: list[str] | None = None) -> int:
         ok = is_trading_day(a.day)
         print(f"{a.day}: {'거래일' if ok else '휴장일'} · 다음 거래일 {next_trading_day(a.day)}")
         return 0 if ok else 1
-    return run_job(a.job, today=a.date, what_if=a.what_if)
+    return run_job(a.job, today=a.date, what_if=a.what_if, force=a.force)
 
 
 if __name__ == "__main__":

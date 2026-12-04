@@ -8,9 +8,11 @@
   - 현재 사용자 계정, '사용자가 로그온할 때만 실행'(비밀번호 저장 없음), 절전 중이면 깨워서 실행.
   - 깨우지 못해 늦게 뜨면 실행기가 마감 시각을 보고 건너뛰고 ALERT 를 남깁니다(늦은 주문 방지).
   - 해제: scripts\scheduler\unregister_tasks.ps1
+  -S4U: '로그온 여부와 관계없이 실행 + 비밀번호 저장 안 함'(로그아웃·재부팅 뒤 로그인 안 해도 실행).
+        관리자 PowerShell 에서 실행해야 할 수 있습니다(SCHEDULER_SETUP §2.1). 네트워크 공유·Windows 자격 증명은 못 씀(이 작업들은 안 씀).
 #>
 [CmdletBinding()]
-param([switch]$WhatIf)
+param([switch]$WhatIf, [switch]$S4U)
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $runner = Join-Path $PSScriptRoot 'run_task.ps1'
@@ -22,7 +24,9 @@ $jobs = @(
     @{ Name = 'evening'; At = '18:35'; Hours = 4; Desc = '저녁: 분봉·대조·S02 입력·점검·다음 거래일 계획' }
 )
 $user = "$env:USERDOMAIN\$env:USERNAME"
-Write-Host ("등록 대상 계정: {0} (로그온 중일 때만 실행, 비밀번호 저장 없음, 절전 깨우기 켬)" -f $user)
+$logon = if ($S4U) { 'S4U' } else { 'Interactive' }
+$mode = if ($S4U) { '로그온 여부와 관계없이 실행(S4U)' } else { '로그온 중일 때만 실행' }
+Write-Host ("등록 대상 계정: {0} ({1}, 비밀번호 저장 없음, 절전 깨우기 켬)" -f $user, $mode)
 foreach ($j in $jobs) {
     $name = "StockKing_$($j.Name)"
     $arg = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$runner`" -Job $($j.Name)"
@@ -35,7 +39,7 @@ foreach ($j in $jobs) {
     $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday, Tuesday, Wednesday, Thursday, Friday -At $j.At
     $settings = New-ScheduledTaskSettingsSet -WakeToRun -StartWhenAvailable -AllowStartIfOnBatteries `
         -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours $j.Hours)
-    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType $logon -RunLevel Limited
     Register-ScheduledTask -TaskName $name -TaskPath '\StockKing\' -Action $action -Trigger $trigger -Settings $settings `
         -Principal $principal -Description "나는야 주식왕: $($j.Desc)" -Force | Out-Null
     $info = Get-ScheduledTaskInfo -TaskName $name -TaskPath '\StockKing\'

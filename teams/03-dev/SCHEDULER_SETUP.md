@@ -18,7 +18,9 @@
 - **늦게 깨어났을 때**: PC 가 꺼져 있다가 늦게 실행되면, 마감 시각(morning 08:45, ws 15:30, cancel 15:25, close 23:00, evening 23:30)을 넘긴 작업은 하지 않고 경보를 남깁니다. 예를 들어 10시에 켜져도 아침 주문을 늦게 내지 않습니다.
 - **로그**: `%USERPROFILE%\stockking-data\ops_log\<날짜>_<작업>.log`
 - **경보**: 실패하면 `ops_log\ALERT_<날짜>_<작업>.txt`. 텔레그램은 알림 모듈 구현 뒤 자동으로 연결됩니다.
-- **종료코드**: 0 정상·휴장, 1 실패(경보), 3 이미 실행 중.
+- **종료코드**: 0 정상·휴장·이미 완료, 1 실패(경보), 3 이미 실행 중.
+- **하루 한 번**: 정상 완료하면 `ops_log\DONE_<날짜>_<작업>` 을 남기고, 같은 날 다시 실행하면 아무것도 하지 않습니다(`--force` 로만). 실패한 작업은 다시 실행할 수 있습니다.
+- **대신 실행(PC 세션)**: 작업 시각 뒤 로그가 없으면 `python -m stockking.ops.scheduler run <작업>` 으로 대신 돌려도 됩니다. 실행 중이면 잠금(종료코드 3), 이미 끝났으면 DONE 표시로 막힙니다. 마감 시각이 지났으면 실행하지 않고 경보만 남깁니다.
 
 ## 2. 등록 (대표님이 직접, 5분)
 PowerShell(관리자 아님)에서:
@@ -35,6 +37,25 @@ powershell -ExecutionPolicy Bypass -File scripts\scheduler\register_tasks.ps1
 - 등록 방식: 현재 사용자 계정, **사용자가 로그온할 때만 실행**(비밀번호를 Windows 에 저장하지 않음), **절전 중이면 깨워서 실행**.
 - 그래서 PC 는 **켜져 있고(절전 가능) 로그인 상태**여야 합니다. 로그아웃·재부팅 후 로그인하지 않으면 실행되지 않습니다.
 - 12/4 안내했던 `StockKing_ws_record` 작업이 있으면 자동으로 정리합니다.
+
+### 2.1 로그인하지 않아도 돌게(S4U) — 선택
+PC 가 켜져 있기만 하면(로그아웃·재부팅 후 로그인 안 해도) 돌게 하려면 `-S4U` 를 붙여 다시 등록합니다. 비밀번호는 여전히 저장하지 않습니다.
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\scheduler\register_tasks.ps1 -S4U -WhatIf
+powershell -ExecutionPolicy Bypass -File scripts\scheduler\register_tasks.ps1 -S4U
+```
+- `액세스가 거부되었습니다` 가 나오면 **관리자 PowerShell**(시작 메뉴 → PowerShell 우클릭 → 관리자 권한으로 실행)에서 같은 명령을 실행하세요.
+- 등록 뒤 작업 스케줄러에서 작업 하나를 우클릭 → **실행** 해 보고, 결과가 `0x0` 인지 확인합니다. `0x80070569`(요청한 로그온 유형 권한 없음)이면 이 계정에 '일괄 작업으로 로그온' 권한이 없는 것 → `-S4U` 없이 다시 등록(로그인 필요 방식)하세요.
+- S4U 로 돌 때 되는 것·안 되는 것(코드 확인 12/4):
+  | 항목 | S4U |
+  |---|---|
+  | KIS REST·웹소켓(인터넷) | 됨 — 일반 TCP 접속 |
+  | `%APPDATA%\stockking\secrets.env` 읽기, 토큰 캐시 쓰기 | 됨 — 파일 권한이 본인 계정. `APPDATA` 가 비면 `run_task.ps1` 이 `%USERPROFILE%\AppData\Roaming` 으로 채움 |
+  | `%USERPROFILE%\stockking-data` 쓰기 | 됨 |
+  | `git pull`(자격 증명 없이 받는 저장소) | 됨. 자격 증명 관리자에 저장된 git 로그인이 필요한 저장소는 **안 됨**(S4U 는 Windows 자격 증명·DPAPI 를 못 씀) |
+  | DPAPI·자격 증명 관리자 사용 코드 | 없음(우리 코드·자료팀 수집기 모두 키는 파일로만 읽음) |
+  | 네트워크 공유 폴더 | 안 됨(쓰지 않음) |
+  | 화면 창 | 안 보임(원래 숨김 실행) |
 
 ## 3. 하루 확인 방법
 ```powershell
