@@ -303,7 +303,9 @@ def main(argv=None) -> int:
             print(f"  빠진 평일(앞 20개): {', '.join(r['missing_weekdays'][:20])}")
         for x in r["days"][-10:]:
             print(f"  {x['date']}: 대상 {x['target']} / 파일 {x['files']} / 빈 종목 {x['empty']} / 부족 {x['short']} / "
-                  f"종목당 봉 중앙값 {x['median_bars']}{'' if x['complete'] else ' [미완료]'}")
+                  f"동시호가 봉 없음 {x['no_auction']} / 종목당 봉 중앙값 {x['median_bars']}{'' if x['complete'] else ' [미완료]'}")
+        tot_na = sum(x["no_auction"] for x in r["days"])
+        print(f"  전체 기간 동시호가 봉 없는 종목·일: {tot_na} (다시 받기: minute --date D --force-symbols 코드,...)")
         print(f"상세: {root / 'minute_status.json'}")
         return 0
 

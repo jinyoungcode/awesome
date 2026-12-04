@@ -14,9 +14,17 @@ from pathlib import Path
 from statistics import median
 
 
-def _rows(p: Path) -> int:
+def _rows(p: Path) -> tuple[int, bool]:
+    """(봉 수, 장 마감 동시호가 봉(15:20~15:40 미만) 있음)"""
+    n, auction = 0, False
     with gzip.open(p, "rt", encoding="utf-8") as fh:
-        return max(0, sum(1 for _ in fh) - 1)
+        next(fh, None)
+        for line in fh:
+            n += 1
+            t = line.split(",")[2] if line.count(",") >= 2 else ""
+            if "15:20:00" <= t < "15:40:00":
+                auction = True
+    return n, auction
 
 
 def scan(root: Path) -> dict:
@@ -34,7 +42,9 @@ def scan(root: Path) -> dict:
             holidays.add(ds)
             continue
         done = set((d / "_done.txt").read_text(encoding="utf-8").split()) if (d / "_done.txt").exists() else set()
-        counts = {f.name[:-7]: _rows(f) for f in d.glob("*.csv.gz")}
+        info = {f.name[:-7]: _rows(f) for f in d.glob("*.csv.gz")}
+        counts = {k: v[0] for k, v in info.items()}
+        no_auc = sorted(k for k, v in info.items() if not v[1])
         med = median(counts.values()) if counts else 0
         short = sorted(s for s, n in counts.items() if n < 0.9 * med)
         empty = sorted(done - set(counts))
@@ -43,6 +53,7 @@ def scan(root: Path) -> dict:
         tot_bad += len(short) + len(empty)
         out["days"].append({"date": ds, "target": target, "files": len(counts), "empty": len(empty), "short": len(short),
                             "median_bars": med, "complete": target > 0 and len(done) >= target,
+                            "no_auction": len(no_auc), "no_auction_sample": no_auc[:10],
                             "empty_sample": empty[:10], "short_sample": short[:10]})
     trading = [x["date"] for x in out["days"]]
     if seen:

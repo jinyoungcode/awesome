@@ -521,6 +521,7 @@ def test_minute_status_scan(tmp_path):
     r = scan(tmp_path)
     assert r["trading_days"] == 1 and r["holidays"] == ["2026-11-20"]
     assert r["days"][0]["files"] == 2 and r["days"][0]["median_bars"] == 391 and r["missing_rate_pct"] == 0.0
+    assert r["days"][0]["no_auction"] == 0
     assert r["missing_weekdays"] == ["2026-11-23", "2026-11-24"]
 
 
