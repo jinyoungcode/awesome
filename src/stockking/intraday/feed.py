@@ -296,6 +296,7 @@ class Recorder:
         from .ws import WsClosed
         backoff = 1.0
         down_since: float | None = None
+        self.bars.mark_incomplete(self._now().strftime("%H%M%S"))   # 장중에 시작하면 시작 분은 부분 봉(자료팀 12/4 요청)
         try:
             while self._now().strftime("%H%M") < until_hhmm:
                 try:

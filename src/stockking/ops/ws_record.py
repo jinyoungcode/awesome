@@ -89,6 +89,7 @@ def rebuild_from_raw(paths: list[Path], out_dir: Path | None) -> dict:
                 if bars is None:
                     day = ts.strftime("%Y-%m-%d")
                     bars = BarBuilder(day)
+                    bars.mark_incomplete(ts.strftime("%H%M%S"))     # 기록 시작 분은 부분 봉
                 if k == "data":
                     kind, got = parse_message(r.get("msg") or "")
                     if kind == "data":
