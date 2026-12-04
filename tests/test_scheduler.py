@@ -160,7 +160,7 @@ def test_intraday_paper_job_and_evening_prep():
     assert p.steps[0].argv[2:4] == ["stockking.ops.intraday_paper", "run"]
     assert sch.DEADLINES["intraday_paper"].hour == 15
     ev = sch.build_plan("evening", FRI).steps
-    prep = [s for s in ev if "intraday_paper" in " ".join(s.argv)][0]
+    prep = [s for s in ev if s.argv[2:3] == ["stockking.ops.intraday_paper"]][0]
     assert prep.argv[prep.argv.index("--date") + 1] == "2026-12-07" and not prep.stop_on_fail
     titles = [s.title for s in ev]
     assert titles.index(prep.title) < [i for i, t in enumerate(titles) if t.startswith("S02 입력")][0]
