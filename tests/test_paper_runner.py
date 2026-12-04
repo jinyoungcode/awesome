@@ -235,3 +235,30 @@ def test_strategies_enabled_file_default_d01(tmp_path, monkeypatch):
     import json
     (tmp_path / "strategies_enabled.json").write_text(json.dumps({"D01": False, "D02": True}), encoding="utf-8")
     assert ip.load_enabled() == frozenset({"D02"})
+
+
+def test_replay_runs_raw_through_runner(tmp_path, monkeypatch):
+    """12/4 원문으로 주말에 러너를 재생해 볼 수 있어야 한다(주문 없음)."""
+    import gzip as gz
+    import json
+    from stockking.ops import intraday_paper as ip
+    monkeypatch.setenv("STOCKKING_OPERATING_CAPITAL", "10000000")
+    monkeypatch.setenv("STOCKKING_KILL_SWITCH_FILE", str(tmp_path / "KILL"))
+    monkeypatch.setattr(ip, "build_candidates", lambda root, day, m=None: {"symbols": {
+        "012345": {"prev_close": 10000, "market": "KOSPI", "rvol_base": 1e8}, "069500": {"prev_close": 30000}}})
+    raw = tmp_path / "raw.jsonl.gz"
+    rows = list(csv.DictReader((TV / "d01_case1.csv").open(encoding="utf-8")))
+    acc_v = acc_val = 0
+    with gz.open(raw, "wt", encoding="utf-8") as fh:
+        for r in rows:
+            hh = r["ts"][11:16].replace(":", "")
+            for sec, px in (("05", r["open"]), ("20", r["high"]), ("40", r["low"]), ("58", r["close"])):
+                v = int(r["volume"]) // 4
+                acc_v += v
+                acc_val += int(px) * v
+                f = ["0"] * 46
+                f[0], f[1], f[2], f[7], f[12], f[13], f[14] = "012345", hh + sec, px, "10100", str(v), str(acc_v), str(acc_val)
+                fh.write(json.dumps({"ts": f"2026-12-04T{hh[:2]}:{hh[2:]}:{sec}+09:00", "kind": "data",
+                                     "msg": "0|H0STCNT0|001|" + "^".join(f)}) + "\n")
+    out = ip.replay([raw], date(2026, 12, 4), tmp_path, frozenset({"D01"}), tmp_path / "rp")
+    assert out["watch"] == ["012345"] and out["entries"]["D01"] == 1

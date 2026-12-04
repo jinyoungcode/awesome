@@ -172,6 +172,67 @@ def run(until: str, data_root: Path) -> int:
     return 1 if runner.positions else 0
 
 
+class _ReplayBroker:
+    """재생용 가짜 모의 브로커: 지정가에 바로 전량 체결(낙관적). 주문은 증권사로 나가지 않는다."""
+    is_paper = True
+
+    def __init__(self) -> None:
+        self.orders: dict[str, dict] = {}
+        self.last_response = {"output": {"KRX_FWDG_ORD_ORGNO": "REPLAY"}}
+
+    def place_order(self, o):
+        from ..broker.base import BrokerOrderResult
+        odno = f"{len(self.orders) + 1:010d}"
+        self.orders[odno] = {"o": o, "canceled": False}
+        return BrokerOrderResult(True, o.client_order_id, odno, "재생 체결")
+
+    def cancel_order(self, odno, sym, qty, krx_org_no=None):
+        from ..broker.base import BrokerOrderResult
+        self.orders[odno]["canceled"] = True
+        return BrokerOrderResult(True, "", odno, "재생 취소")
+
+    def inquire_daily_orders(self, ymd):
+        return [{"odno": k, "filled_qty": v["o"].quantity, "avg_price": float(v["o"].limit_price),
+                 "ord_qty": v["o"].quantity, "canceled": v["canceled"]} for k, v in self.orders.items()]
+
+
+def replay(raws: list[Path], day: date, data_root: Path, enabled: frozenset, out_dir: Path) -> dict:
+    """기록 원문(raw/kis_ws_kr)을 시간 순서대로 러너에 다시 흘려 '그날 러너가 무엇을 했을지' 본다(주문 없음).
+    후보는 그날 기준으로 다시 만든다. 체결은 지정가 즉시 전량(낙관적) — 신호·관문·청산 흐름 점검용."""
+    from ..audit import Journal
+    from ..intraday.feed import BarBuilder, parse_message
+    from ..intraday.paper_runner import PaperRunner
+    from ..risk.stages import operating_capital
+    cand = build_candidates(data_root, day, _markets(data_root))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    clock = {"t": None}
+    for f in (out_dir / "replay_state.json", out_dir / "replay_journal.jsonl"):
+        f.unlink(missing_ok=True)
+    runner = PaperRunner(_ReplayBroker(), Journal(out_dir / "replay_journal.jsonl"), cand, operating_capital(),
+                         lambda: clock["t"], out_dir / "replay_state.json", enabled=enabled, log=lambda *_: None)
+    bars = BarBuilder(day.isoformat())
+    runner.bar_source = lambda s, m: bars.bars.get(s, {}).get(m)
+    runner.incomplete_source = lambda s, m: (m in bars.incomplete or (s, m) in bars.incomplete_sym
+                                             or getattr(bars.bars.get(s, {}).get(m), "missed_volume", 0) > 0)
+    syms = set(cand["symbols"])
+    n = 0
+    for path in sorted(raws):
+        with gzip.open(path, "rt", encoding="utf-8") as fh:
+            for line in fh:
+                r = json.loads(line)
+                clock["t"] = datetime.fromisoformat(r["ts"])
+                if r.get("kind") == "data":
+                    kind, ticks = parse_message(r.get("msg") or "")
+                    for t in ticks if kind == "data" else []:
+                        if t.symbol in syms:
+                            bars.add(t)
+                            runner.on_tick(t)
+                            n += 1
+                runner.on_loop()
+    return {"day": day.isoformat(), "ticks_used": n, "candidates_in_raw": len({s for s in bars.bars} & syms),
+            **runner.summary(), "journal": str(out_dir / "replay_journal.jsonl")}
+
+
 def main(argv: list[str] | None = None) -> int:
     from ..intraday.feed import data_root
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -181,6 +242,11 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("run")
     r.add_argument("--until", default="1540")
     sub.add_parser("status")
+    rp = sub.add_parser("replay", help="기록 원문으로 러너 재생(주문 없음, 지정가 즉시 체결 가정)")
+    rp.add_argument("raw", nargs="+")
+    rp.add_argument("--date", type=date.fromisoformat, required=True)
+    rp.add_argument("--strategies", default="D01")
+    rp.add_argument("--data-root")
     for x in (p, r):
         x.add_argument("--data-root")
     a = ap.parse_args(argv)
@@ -189,6 +255,11 @@ def main(argv: list[str] | None = None) -> int:
         c = prep(a.date, root)
         print(f"{a.date} 후보 {len(c['symbols'])}종목(ETF 2 포함), 조건 통과 {c['eligible']}종목, 기준일 {c['based_on'][-1]}")
         print(f"→ {candidates_path(a.date)}")
+        return 0
+    if a.cmd == "replay":
+        out = replay([Path(x) for x in a.raw], a.date, root, frozenset(x for x in a.strategies.split(",") if x),
+                     intraday_dir() / f"replay_{a.date:%Y%m%d}")
+        print(json.dumps({k: v for k, v in out.items() if k != "slippage_vs_signal"}, ensure_ascii=False, indent=1))
         return 0
     if a.cmd == "status":
         print(f"전략 사용 여부: {sorted(load_enabled())} ({enabled_path()})")
