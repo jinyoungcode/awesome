@@ -1,19 +1,20 @@
-"""실전 운용 ON 승인과 자동 시작 (D-012 → D-060). live 프로필 전용.
+"""실전 운용 자동 시작과 사건 확인 (D-012 → D-060 → D-062). live 프로필 전용.
 
     $env:STOCKKING_ACCOUNT = "live"
     .\\.venv\\Scripts\\python.exe -m stockking.ops.run_approval --status
-    .\\.venv\\Scripts\\python.exe -m stockking.ops.run_approval --approve --operator 대표          # 오늘 운용 ON 승인
     .\\.venv\\Scripts\\python.exe -m stockking.ops.run_approval --check                           # 시작 가능 여부(종료코드 0/1)
     .\\.venv\\Scripts\\python.exe -m stockking.ops.run_approval --record-incident limit_hit --note "일중 -5%"
-    .\\.venv\\Scripts\\python.exe -m stockking.ops.run_approval --confirm-transition --operator 총괄
+    .\\.venv\\Scripts\\python.exe -m stockking.ops.run_approval --confirm --operator 대표          # 사건 확인 → 다음 자동 시작 재개
 
-규칙(D-060):
-- 첫 5거래일(승인받아 운용한 날 5일)은 그날의 대표 승인(--operator 대표, 날짜)이 있어야 시작.
-- 6거래일째부터 auto_start: 승인 없이 시작하되, 시작 전 조건이 하나라도 걸리면 시작하지 않고 승인 요청 알림.
-- 첫 1주 안에 장애·한도 도달(incident)이 있으면 자동 시작 전환 보류 → 총괄 확인(--confirm-transition) 전까지 매일 승인.
-- 승인한 날에도 시작 전 조건은 똑같이 검사(승인이 안전 검사를 대신하지 않음).
+규칙(D-062, 2026-12-04 대표 결정 — D-060 의 첫 5거래일 ON 승인 폐지):
+- 실전 첫날부터 자동 시작(auto_start). 대표의 매일 ON 승인은 없다.
+- 시작 전 조건(startup_check, 전일 대사, 킬스위치·KILL_ALL, DAY_HALT·15:20 잔량·ALERT, 최종 손절)은 그대로 검사 →
+  하나라도 걸리면 시작하지 않고 대표에게 알림.
+- 실계좌 사건(장애·한도 도달)이 기록되면 대표가 확인(--confirm --operator 대표)할 때까지 다음 자동 시작을 멈춘다.
+  (D-060 의 '첫 주 사건 시 전환 보류'는 없앰 — 기간과 무관하게 미확인 사건이 있으면 멈춤)
 - OFF 는 기존 킬스위치 명령(kill_all --trip, 계좌 KILL_SWITCH) 그대로 — 켜져 있으면 시작 전 조건에서 막힌다.
-상태 파일: var\\live\\run_approval.json (승인·사건·전환 기록, append 성격으로만 갱신)
+- L_TECH 1회차는 실행 직전·직후 대표 알림(L_TECH 명령에서 first_run_notice 로 판단).
+상태 파일: var\\live\\run_approval.json (사건·확인 기록, append 성격으로만 갱신)
 """
 
 from __future__ import annotations
@@ -27,8 +28,7 @@ from pathlib import Path
 from ..config import account_profile
 from ..paths import var_root
 
-FIRST_WEEK_DAYS = 5
-APPROVER = "대표"
+CONFIRMER = "대표"
 
 
 def state_path() -> Path:
@@ -37,9 +37,12 @@ def state_path() -> Path:
 
 def _load(path: Path | None = None) -> dict:
     p = path or state_path()
-    if p.exists():
-        return json.loads(p.read_text(encoding="utf-8"))
-    return {"approvals": [], "incidents": [], "transition_confirmed": None, "decision": "D-060"}
+    st = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    st.setdefault("incidents", [])
+    st.setdefault("confirmations", [])
+    st.setdefault("runs", [])
+    st["decision"] = "D-062"
+    return st
 
 
 def _save(st: dict, path: Path | None = None) -> None:
@@ -52,79 +55,78 @@ def _save(st: dict, path: Path | None = None) -> None:
 
 def _require_live() -> None:
     if account_profile() != "live":
-        raise PermissionError('운용 ON 승인은 실전(live) 프로필 전용입니다 — $env:STOCKKING_ACCOUNT = "live"')
+        raise PermissionError('실전 운용 시작 판단은 실전(live) 프로필 전용입니다 — $env:STOCKKING_ACCOUNT = "live"')
 
 
-def approve(operator: str, day: date | None = None, path: Path | None = None) -> dict:
-    _require_live()
-    if operator != APPROVER:
-        raise ValueError(f"운용 ON 승인은 {APPROVER}만 할 수 있습니다(--operator {APPROVER})")
-    d = (day or date.today()).isoformat()
-    st = _load(path)
-    if not any(a["date"] == d for a in st["approvals"]):
-        st["approvals"].append({"date": d, "operator": operator, "ts": datetime.now().isoformat(timespec="seconds")})
-        _save(st, path)
-    return st
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
 
 
 def record_incident(kind: str, note: str = "", day: date | None = None, path: Path | None = None) -> dict:
-    """장애(오류 정지·대사 불일치·잔량 경보 등)·한도 도달 기록. 첫 1주 안이면 자동 시작 전환을 보류시킨다."""
+    """실계좌 사건(오류 정지·대사 불일치·잔량 경보·한도 도달 등). 대표 확인 전까지 다음 자동 시작을 멈춘다."""
     _require_live()
     st = _load(path)
-    st["incidents"].append({"date": (day or date.today()).isoformat(), "kind": kind, "note": note,
-                            "ts": datetime.now().isoformat(timespec="seconds")})
+    st["incidents"].append({"id": len(st["incidents"]) + 1, "date": (day or date.today()).isoformat(), "kind": kind,
+                            "note": note, "ts": _now(), "confirmed": None})
     _save(st, path)
     return st
 
 
-def confirm_transition(operator: str, path: Path | None = None) -> dict:
+def confirm(operator: str, note: str = "", path: Path | None = None) -> dict:
+    """미확인 사건 전부를 대표 확인으로 닫는다 → 다음 자동 시작 재개(시작 전 조건은 따로 검사)."""
     _require_live()
-    if not operator:
-        raise ValueError("확인자(--operator)를 기록해야 합니다(총괄 확인)")
+    if operator != CONFIRMER:
+        raise ValueError(f"사건 확인은 {CONFIRMER}만 할 수 있습니다(--operator {CONFIRMER})")
     st = _load(path)
-    st["transition_confirmed"] = {"operator": operator, "ts": datetime.now().isoformat(timespec="seconds")}
+    ids = [i.get("id") for i in st["incidents"] if not i.get("confirmed")]
+    for i in st["incidents"]:
+        if not i.get("confirmed"):
+            i["confirmed"] = {"operator": operator, "ts": _now()}
+    st["confirmations"].append({"operator": operator, "ts": _now(), "incident_ids": ids, "note": note})
     _save(st, path)
     return st
+
+
+def open_incidents(st: dict) -> list[dict]:
+    return [i for i in st["incidents"] if not i.get("confirmed")]
+
+
+def record_run(kind: str, day: date | None = None, path: Path | None = None) -> dict:
+    """실제 실전 실행 기록(예: L_TECH). 1회차 알림 판단에 쓴다."""
+    _require_live()
+    st = _load(path)
+    st["runs"].append({"kind": kind, "date": (day or date.today()).isoformat(), "ts": _now()})
+    _save(st, path)
+    return st
+
+
+def first_run_notice(kind: str, path: Path | None = None) -> bool:
+    """D-062: 이 종류(L_TECH 등)의 첫 실행이면 True → 실행 직전·직후 대표 알림."""
+    return not any(r["kind"] == kind for r in _load(path)["runs"])
 
 
 @dataclass
 class StartDecision:
     start: bool
-    mode: str                                   # approved | auto | blocked
+    mode: str                                   # auto | blocked
     reasons: list[str] = field(default_factory=list)
-    notify: bool = False                        # 대표에게 승인 요청 알림 필요
-
-
-def run_days_before(st: dict, today: str) -> list[str]:
-    """오늘 전에 승인받아 운용한 날(첫 1주 판정용)."""
-    return sorted({a["date"] for a in st["approvals"] if a["date"] < today})
-
-
-def transition_hold(st: dict, today: str) -> str | None:
-    approved = sorted({a["date"] for a in st["approvals"]})
-    cutoff = approved[FIRST_WEEK_DAYS - 1] if len(approved) >= FIRST_WEEK_DAYS else today   # 첫 1주 마지막 날
-    hits = [i for i in st["incidents"] if i["date"] <= cutoff]
-    if hits and not st.get("transition_confirmed"):
-        return f"첫 1주 장애·한도 도달 {len(hits)}건({', '.join(sorted({h['kind'] for h in hits}))}) — 총괄 확인 전까지 매일 승인"
-    return None
+    notify: bool = False                        # 대표에게 알림 필요
 
 
 def decide(preconditions: list[tuple[str, bool, str]], today: date | None = None, path: Path | None = None) -> StartDecision:
     """preconditions: (이름, 통과?, 설명) — gather_preconditions() 결과."""
     st = _load(path)
-    d = (today or date.today()).isoformat()
     failed = [f"{n}: {why}" for n, ok, why in preconditions if not ok]
-    approved_today = any(a["date"] == d for a in st["approvals"])
-    days = run_days_before(st, d)
-    hold = transition_hold(st, d)
-    needs_approval = len(days) < FIRST_WEEK_DAYS or hold is not None
-    if needs_approval and not approved_today:
-        why = hold or f"첫 1주 {len(days) + 1}/{FIRST_WEEK_DAYS}일차 — 대표의 오늘 운용 ON 승인 필요"
-        return StartDecision(False, "blocked", [why] + failed, notify=True)
+    pending = open_incidents(st)
+    reasons = []
+    if pending:
+        kinds = ", ".join(sorted({i["kind"] for i in pending}))
+        reasons.append(f"실계좌 사건 {len(pending)}건({kinds}) 대표 확인 전 — 자동 시작 멈춤(--confirm --operator 대표)")
     if failed:
-        return StartDecision(False, "blocked", ["시작 전 조건 미충족"] + failed, notify=True)
-    return StartDecision(True, "approved" if needs_approval else "auto",
-                         [f"{'승인' if needs_approval else '자동 시작'} ({len(days) + 1}거래일째)"])
+        reasons += ["시작 전 조건 미충족"] + failed
+    if reasons:
+        return StartDecision(False, "blocked", reasons, notify=True)
+    return StartDecision(True, "auto", [f"자동 시작 ({(today or date.today()).isoformat()})"])
 
 
 def gather_preconditions(today: date | None = None) -> list[tuple[str, bool, str]]:
@@ -158,31 +160,29 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--status", action="store_true")
-    g.add_argument("--approve", action="store_true")
     g.add_argument("--check", action="store_true")
     g.add_argument("--record-incident", metavar="KIND")
-    g.add_argument("--confirm-transition", action="store_true")
+    g.add_argument("--confirm", action="store_true", help="미확인 사건을 대표 확인으로 닫음")
+    g.add_argument("--approve", action="store_true", help=argparse.SUPPRESS)          # D-060 → D-062 폐지
     ap.add_argument("--operator", default="")
     ap.add_argument("--note", default="")
     a = ap.parse_args(argv)
     _require_live()
     if a.approve:
-        approve(a.operator)
-        print(f"{date.today()} 운용 ON 승인 기록 ({a.operator})")
-    elif a.record_incident:
+        print("D-062: 매일 운용 ON 승인은 없어졌습니다(첫날부터 자동 시작). 사건 확인은 --confirm --operator 대표")
+        return 2
+    if a.record_incident:
         record_incident(a.record_incident, a.note)
-        print(f"사건 기록: {a.record_incident} {a.note}")
-    elif a.confirm_transition:
-        confirm_transition(a.operator)
-        print(f"자동 시작 전환 확인 기록 ({a.operator})")
+        print(f"사건 기록: {a.record_incident} {a.note} — 대표 확인 전까지 다음 자동 시작 멈춤")
+    elif a.confirm:
+        st = confirm(a.operator, a.note)
+        print(f"사건 확인 기록 ({a.operator}): {len(st['confirmations'][-1]['incident_ids'])}건")
     st = _load()
     dec = decide(gather_preconditions())
-    days = run_days_before(st, date.today().isoformat())
-    print(f"운용 {len(days)}거래일 완료 · 오늘 승인 {'있음' if any(x['date'] == date.today().isoformat() for x in st['approvals']) else '없음'}"
-          f" · 사건 {len(st['incidents'])}건 · 전환 확인 {'있음' if st.get('transition_confirmed') else '없음'}")
+    print(f"사건 {len(st['incidents'])}건 · 미확인 {len(open_incidents(st))}건 · 실전 실행 {len(st['runs'])}회")
     print(("시작 가능: " if dec.start else "시작 안 함: ") + " | ".join(dec.reasons))
     if dec.notify:
-        print("  → 대표에게 승인 요청 알림(텔레그램은 알림 코드 구현 후 자동 전송)")
+        print("  → 대표에게 알림(텔레그램은 알림 코드 구현 후 자동 전송)")
     return 0 if (dec.start or not a.check) else 1
 
 

@@ -7,7 +7,7 @@
 작업(평일, scripts\\scheduler\\register_tasks.ps1 이 등록):
     morning 08:05  pull --ff-only → pytest → ledger_close --open → startup_check → connect_check → S02 submit(계획 있을 때)
     ws      08:50  ws_record --until 1540 (모의 키 시세 수신만)
-    cancel  15:15  S02 지정가 잔량 취소(모의) + live sweep(LIVE_TRADING_APPROVED 이고 run_approval 통과일 때만)
+    cancel  15:15  S02 지정가 잔량 취소(모의) + live sweep(LIVE_TRADING_APPROVED 이고 run_approval --check 통과일 때만 — D-062 자동 시작)
     close   15:45  sync → ledger_close --close → daily_reconcile → verify(계획 있을 때) → paper_report
     evening 18:35  자료 워크트리 갱신 → minute → minute-reconcile → s02-inputs → bars-audit → plan(실행일 = 다음 거래일)
 

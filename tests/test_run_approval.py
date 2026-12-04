@@ -1,4 +1,4 @@
-"""D-060: 첫 1주(5거래일)만 매일 ON 승인, 6거래일째부터 자동 시작. 조건 위반·첫 주 장애 처리."""
+"""D-062: 첫날부터 자동 시작. 시작 전 조건 위반·미확인 실계좌 사건이면 시작 안 함 + 대표 알림. L_TECH 1회차 알림."""
 from datetime import date, timedelta
 
 import pytest
@@ -20,52 +20,63 @@ def day(i):
     return D0 + timedelta(days=i)
 
 
-def test_first_five_days_need_approval_then_auto_start(live):
-    for i in range(5):
-        dec = ra.decide(OK, today=day(i))
-        assert not dec.start and dec.notify and "대표의 오늘 운용 ON 승인" in dec.reasons[0]
-        ra.approve("대표", day(i))
-        assert ra.decide(OK, today=day(i)).mode == "approved"
-    dec = ra.decide(OK, today=day(5))                        # 6거래일째: 승인 없이 자동 시작
-    assert dec.start and dec.mode == "auto" and "6거래일째" in dec.reasons[0]
+def test_auto_start_from_first_day(live):
+    dec = ra.decide(OK, today=day(0))
+    assert dec.start and dec.mode == "auto" and not dec.notify
 
 
-def test_precondition_failure_blocks_and_requests_approval(live):
-    for i in range(5):
-        ra.approve("대표", day(i))
+def test_precondition_failure_blocks_and_notifies(live):
     bad = OK + [("미해결 경보(15:20 잔량·ALERT·DAY_HALT 다음 날 차단)", False, "ALERT_LTECH")]
-    dec = ra.decide(bad, today=day(5))
+    dec = ra.decide(bad, today=day(0))
     assert not dec.start and dec.notify and any("ALERT_LTECH" in r for r in dec.reasons)
-    ra.approve("대표", day(5))                                # 승인해도 안전 조건은 대신하지 않음
-    assert not ra.decide(bad, today=day(5)).start
 
 
-def test_first_week_incident_holds_transition_until_confirmed(live):
-    for i in range(5):
-        ra.approve("대표", day(i))
-    ra.record_incident("limit_hit", "일중 -5%", day=day(2))
-    dec = ra.decide(OK, today=day(5))
-    assert not dec.start and "첫 1주 장애" in dec.reasons[0]
-    ra.approve("대표", day(5))
-    assert ra.decide(OK, today=day(5)).mode == "approved"      # 보류 중에는 매일 승인으로 운용
-    ra.confirm_transition("총괄")
-    assert ra.decide(OK, today=day(6)).mode == "auto"
-
-
-def test_incident_after_first_week_does_not_hold(live):
-    for i in range(5):
-        ra.approve("대표", day(i))
-    ra.record_incident("order_errors", day=day(6))
-    assert ra.decide(OK, today=day(7)).mode == "auto"
-
-
-def test_only_ceo_approves_and_live_only(live, monkeypatch):
+def test_incident_stops_next_auto_start_until_ceo_confirms(live):
+    ra.record_incident("limit_hit", "일중 -5%", day=day(0))
+    dec = ra.decide(OK, today=day(1))
+    assert not dec.start and dec.notify and "대표 확인 전" in dec.reasons[0]
+    assert not ra.decide(OK, today=day(30)).start                  # 기간과 무관(첫 주 한정 아님)
     with pytest.raises(ValueError):
-        ra.approve("총괄", day(0))
+        ra.confirm("총괄")
+    ra.confirm("대표", "원인 확인")
+    assert ra.decide(OK, today=day(1)).start
+    ra.record_incident("order_errors", day=day(1))                  # 확인 뒤 새 사건은 다시 멈춤
+    assert not ra.decide(OK, today=day(2)).start
+
+
+def test_confirm_does_not_override_preconditions(live):
+    ra.record_incident("recon_diff", day=day(0))
+    ra.confirm("대표")
+    bad = OK + [("킬스위치·KILL_ALL", False, "켜짐")]
+    assert not ra.decide(bad, today=day(1)).start
+
+
+def test_old_d060_state_file_is_read(live):
+    import json
+    p = ra.state_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"approvals": [{"date": "2026-12-07", "operator": "대표"}],
+                             "incidents": [{"date": "2026-12-07", "kind": "limit_hit", "note": ""}],
+                             "transition_confirmed": None, "decision": "D-060"}), encoding="utf-8")
+    assert not ra.decide(OK, today=day(1)).start
+    ra.confirm("대표")
+    assert ra.decide(OK, today=day(1)).start
+
+
+def test_first_run_notice_for_ltech(live):
+    assert ra.first_run_notice("L_TECH")
+    ra.record_run("L_TECH", day(0))
+    assert not ra.first_run_notice("L_TECH") and ra.first_run_notice("L_SWING")
+
+
+def test_live_only_and_approve_retired(live, monkeypatch, capsys):
+    monkeypatch.setattr(ra, "gather_preconditions", lambda: OK)
+    assert ra.main(["--approve", "--operator", "대표"]) == 2
+    assert "D-062" in capsys.readouterr().out
     config._reset_account_profile_for_tests()
     monkeypatch.setenv("STOCKKING_ACCOUNT", "paper")
     with pytest.raises(PermissionError):
-        ra.approve("대표", day(0))
+        ra.record_incident("x")
 
 
 def test_gather_preconditions_reads_kill_switch_alerts_and_last_recon(live, monkeypatch):
