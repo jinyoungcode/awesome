@@ -60,6 +60,7 @@ powershell -ExecutionPolicy Bypass -File scripts\scheduler\unregister_tasks.ps1
 | `STOCKKING_SECRETS_FILE` | `%APPDATA%\stockking\secrets.env` |
 | `STOCKKING_DATA_DIR` | `%USERPROFILE%\stockking-data` |
 | `STOCKKING_OPERATING_CAPITAL` | `auto` |
+| 자료 수집 호출 간격 | minute·s02-inputs 에 `--date <오늘> --interval 0.5` (`STOCKKING_COLLECT_INTERVAL` 로 변경) |
 | `STOCKKING_ACCOUNT` | 항상 지움(모의 일정 — live 가 섞이지 않게) |
 | 자료 워크트리 | `C:\stockking\awesome-data` (evening 이 `origin/claude/stock-king-02-data` 로 갱신, `STOCKKING_DATA_WORKTREE` 로 바꿀 수 있음) |
 | 구성종목 | `stockking-data\constituents\kospi200.csv`·`kosdaq150.csv` |

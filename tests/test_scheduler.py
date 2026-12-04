@@ -95,7 +95,10 @@ def test_evening_plan_saves_last_plan_and_uses_next_trading_day(_dirs):
     assert "--exec-date" in plan_step.argv and plan_step.argv[plan_step.argv.index("--exec-date") + 1] == "2026-12-28"
     saved = json.loads(sch.last_plan_path().read_text(encoding="utf-8"))
     assert saved["exec_date"] == "2026-12-28" and saved["signal_date"] == "2026-12-24"
-    assert [s.argv[2] for s in seen if "collect.py" in " ".join(s.argv)][:3] == ["minute", "minute-reconcile", "s02-inputs"]
+    coll = [s.argv for s in seen if "collect.py" in " ".join(s.argv)]
+    assert [a[2] for a in coll][:3] == ["minute", "minute-reconcile", "s02-inputs"]
+    for a in (coll[0], coll[2]):                                         # minute·s02-inputs: 날짜 명시, 0.5초 간격
+        assert a[a.index("--date") + 1] == "2026-12-24" and a[a.index("--interval") + 1] == "0.5"
 
 
 def test_evening_plan_not_saved_when_plan_fails(_dirs):

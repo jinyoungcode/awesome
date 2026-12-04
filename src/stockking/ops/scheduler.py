@@ -169,6 +169,8 @@ def build_plan(job: str, today: date, operator: str = "대표") -> Plan:
         cons = dd / "constituents"
         k = ["--kospi200", str(cons / "kospi200.csv"), "--kosdaq150", str(cons / "kosdaq150.csv")]
         out = dd / "s02_inputs" / today.isoformat()
+        # 대표PC 실측: 늘 0.5초로 돌림(그래도 EGW00201 재시도 수백 건). 날짜는 기본값(오늘)에 기대지 않고 명시.
+        pace = ["--date", today.isoformat(), "--interval", os.environ.get("STOCKKING_COLLECT_INTERVAL", "0.5")]
         exec_d = next_trading_day(today)
         prev = sorted(x for x in (dd / "s02_inputs").glob("20*") if x.name < today.isoformat()) \
             if (dd / "s02_inputs").exists() else []
@@ -181,9 +183,9 @@ def build_plan(job: str, today: date, operator: str = "대표") -> Plan:
                  stop_on_fail=True),
             Step("자료 워크트리 갱신 (checkout)", [_git(), "checkout", "--detach", "FETCH_HEAD"], cwd=dw,
                  stop_on_fail=True),
-            Step("당일 분봉 적재", collect + ["minute", *k], cwd=dw),
+            Step("당일 분봉 적재", collect + ["minute", *k, *pace], cwd=dw),
             Step("실시간 분봉 대조", collect + ["minute-reconcile", "--date", today.isoformat()], cwd=dw),
-            Step("S02 입력 파일", collect + ["s02-inputs", *k, "--out", str(out)], cwd=dw, stop_on_fail=True),
+            Step("S02 입력 파일", collect + ["s02-inputs", *k, "--out", str(out), *pace], cwd=dw, stop_on_fail=True),
             Step("일봉 점검", collect + audit, cwd=dw),
             Step(f"S02 주문계획 (신호일 {today} → 실행일 {exec_d})",
                  _mod("stockking.ops.s02_runner", "plan", *_input_args(new_plan)), stop_on_fail=True,
