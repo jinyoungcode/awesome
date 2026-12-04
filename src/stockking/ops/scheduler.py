@@ -303,6 +303,12 @@ def run_job(job: str, today: date | None = None, now: datetime | None = None, wh
     env = dict(os.environ, PYTHONUTF8="1")
     env.setdefault("STOCKKING_OPERATING_CAPITAL", "auto")
     env.setdefault("STOCKKING_DATA_DIR", str(data_dir()))
+    # 12/4 실측: 자료팀 s02-inputs 는 cwd=awesome-data 라 운용 금액 auto 파일(메인 저장소 var\operating_capital.json)을
+    # 못 찾고 기본 150,000원으로 계산했다 → 메인 저장소 기준 절대 경로를 넘긴다.
+    if "STOCKKING_AUTO_CAPITAL_FILE" not in env:
+        from ..risk.stages import _auto_capital_file
+        cap = Path(_auto_capital_file())
+        env["STOCKKING_AUTO_CAPITAL_FILE"] = str(cap if cap.is_absolute() else (REPO / cap).resolve())
     env.pop("STOCKKING_ACCOUNT", None)           # 모의 일정 — live 프로필이 섞이지 않게(live 단계는 따로 연결)
     run = runner or (lambda s: _subprocess(s, env, log))
     failures: list[str] = []

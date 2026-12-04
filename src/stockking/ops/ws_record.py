@@ -163,6 +163,10 @@ def main(argv: list[str] | None = None) -> int:
                   + (f" · 실패 예 {next(iter(st['fail'].values()))}" if st["fail"] else "")))
         print(f"→ {out['path']}")
         return 0
+    from datetime import datetime as _dt
+    if _dt.now().strftime("%H%M") >= a.until:
+        print(f"이미 종료 시각({a.until[:2]}:{a.until[2:]})이 지났습니다 — 기록하지 않습니다(늦게 뜬 예약 실행 방지)")
+        return 0
     if len(syms) > MAX_SYMBOLS:
         print(f"감시 종목 {len(syms)}개 중 앞 {MAX_SYMBOLS}개만 기록합니다(구독 상한 실측 전 제한)")
         syms = syms[:MAX_SYMBOLS]

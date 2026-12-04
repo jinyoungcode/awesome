@@ -143,3 +143,13 @@ def test_failed_run_can_be_retried(_dirs):
     assert sch.run_job("close", today=FRI, now=now, runner=lambda s: 1) == 1
     assert not sch.done_marker("close", FRI).exists()
     assert sch.run_job("close", today=FRI, now=now, runner=lambda s: 0) == 0
+
+
+def test_evening_env_points_auto_capital_to_main_repo(monkeypatch):
+    """12/4: 자료팀 s02-inputs(cwd=awesome-data)가 var\\operating_capital.json 을 못 찾아 150,000원으로 계산."""
+    monkeypatch.delenv("STOCKKING_AUTO_CAPITAL_FILE", raising=False)
+    seen = {}
+    monkeypatch.setattr(sch, "_subprocess", lambda s, env, log: seen.update(env) or 0)
+    sch.run_job("close", today=FRI, now=datetime(2026, 12, 4, 15, 45))
+    cap = seen["STOCKKING_AUTO_CAPITAL_FILE"]
+    assert os.path.isabs(cap) and cap.endswith("operating_capital.json") and str(sch.REPO) in cap

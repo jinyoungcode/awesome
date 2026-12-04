@@ -81,6 +81,7 @@ powershell -ExecutionPolicy Bypass -File scripts\scheduler\unregister_tasks.ps1
 | `STOCKKING_SECRETS_FILE` | `%APPDATA%\stockking\secrets.env` |
 | `STOCKKING_DATA_DIR` | `%USERPROFILE%\stockking-data` |
 | `STOCKKING_OPERATING_CAPITAL` | `auto` |
+| `STOCKKING_AUTO_CAPITAL_FILE` | 메인 저장소 `var\operating_capital.json` 절대 경로(자료팀 s02-inputs 가 awesome-data 에서 돌아도 같은 운용 금액을 쓰게, 12/4 수정) |
 | 자료 수집 호출 간격 | minute·s02-inputs 에 `--date <오늘> --interval 0.5` (`STOCKKING_COLLECT_INTERVAL` 로 변경) |
 | `STOCKKING_ACCOUNT` | 항상 지움(모의 일정 — live 가 섞이지 않게) |
 | 자료 워크트리 | `C:\stockking\awesome-data` (evening 이 `origin/claude/stock-king-02-data` 로 갱신, `STOCKKING_DATA_WORKTREE` 로 바꿀 수 있음) |
