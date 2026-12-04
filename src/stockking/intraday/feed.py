@@ -249,6 +249,20 @@ class Recorder:
         self.stats = RecorderStats()
         self._dirty: set[str] = set()
         self._last_flush = 0.0
+        # 장중 러너(D-064)가 같은 웹소켓을 쓰도록: 체결마다 on_tick(t), 수신 루프마다 on_loop(). 예외는 기록을 멈추지 않는다
+        self.on_tick = None
+        self.on_loop = None
+        self.hook_errors = 0
+
+    def _hook(self, fn, *args) -> None:
+        if fn is None:
+            return
+        try:
+            fn(*args)
+        except Exception as e:                      # noqa: BLE001 — 기록은 계속, 러너가 자체 fail-closed
+            self.hook_errors += 1
+            self.raw.write("hook_error", error=repr(e)[:300])
+            self._log(f"  러너 오류(기록은 계속): {e!r}")
 
     def _subscribe_all(self, ws) -> None:
         for s in self.symbols:
@@ -262,6 +276,7 @@ class Recorder:
                 self.stats.last_tick_at = time.monotonic()
                 if self.bars.add(t):
                     self._dirty.add(t.symbol)
+                self._hook(self.on_tick, t)
             self.raw.write("data", msg=msg)
         elif kind == "pingpong":
             ws.send(msg)                                          # KIS PINGPONG 은 그대로 돌려줘야 연결 유지
@@ -304,6 +319,7 @@ class Recorder:
                 except WsClosed as e:
                     self.raw.write("connect_fail", error=str(e)[:300])
                     self._log(f"  접속 실패: {e} — {backoff:.0f}초 뒤 재시도")
+                    self._hook(self.on_loop)                     # 시세가 끊겨도 러너의 청산·마감 처리는 계속
                     self._sleep(backoff)
                     backoff = min(backoff * 2, max_backoff)
                     continue
@@ -322,7 +338,8 @@ class Recorder:
                         if msg is not None:
                             last_msg = time.monotonic()
                             self._handle(ws, msg)
-                        elif time.monotonic() - last_msg > STALE_RECONNECT_SEC:
+                        self._hook(self.on_loop)
+                        if msg is None and time.monotonic() - last_msg > STALE_RECONNECT_SEC:
                             # PINGPONG 조차 없음 → 죽은 연결로 보고 재접속 (장중 DATA_STALE 판정은 러너 단계에서 별도)
                             raise WsClosed(f"{STALE_RECONNECT_SEC}초 동안 수신 없음")
                         self.flush()
@@ -333,6 +350,7 @@ class Recorder:
                     down_wall = self._now()
                     self.raw.write("disconnect", error=str(e)[:300])
                     self._log(f"  연결 끊김: {e} — {backoff:.0f}초 뒤 재접속(끊긴 분은 채우지 않음)")
+                    self._hook(self.on_loop)
                     self._sleep(backoff)
                     backoff = min(backoff * 2, max_backoff)
                 finally:
