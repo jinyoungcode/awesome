@@ -62,6 +62,14 @@ def reconcile_day(root: Path, day: str, full: bool = False, rt_folder: str = "mi
         if not rest:
             out["detail"].append({"symbol": s, "note": "REST 분봉 없음(적재 전)"})
             continue
+        # 러너 기록 시작 전(예: 12/4 09:15 시작) 구간은 비교에서 빼고 따로 센다
+        rt_times = sorted(k for k in rt if k != AUCTION_KEY)
+        start = rt_times[0] if rt_times else None
+        before = [k for k in rest if start and k != AUCTION_KEY and k < start]
+        for k in before:
+            rest.pop(k)
+        out["totals"].setdefault("before_rt_start", 0)
+        out["totals"]["before_rt_start"] += len(before)
         miss = sorted(set(rest) - set(rt))
         extra = sorted(set(rt) - set(rest))
         pdiff, vdiff = [], []

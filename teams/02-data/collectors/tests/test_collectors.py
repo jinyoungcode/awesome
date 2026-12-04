@@ -677,3 +677,15 @@ def test_reconcile_uses_missed_volume(tmp_path):
     assert reconcile_day(tmp_path, "2026-12-04")["totals"]["volume_diff"] == 0
     from stockking_data.minute_loader import received_volume
     assert received_volume({"volume": "100", "missed_volume": "30"}) == 70
+
+
+def test_reconcile_excludes_before_rt_start(tmp_path):
+    from stockking_data.minute_reconcile import reconcile_day
+    from stockking_data.store import write_csv_gz
+    def bar(t):
+        return {"date": "2026-12-04", "symbol": "005930", "time": t, "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1, "cum_value": ""}
+    write_csv_gz(tmp_path / "clean/minute_kr/date=2026-12-04/005930.csv.gz", minute_job.FIELDS,
+                 [bar(t) for t in ("09:00:00", "09:14:00", "09:15:00", "09:16:00")])
+    write_csv_gz(tmp_path / "clean/minute_kr_rt/date=2026-12-04/005930.csv.gz", minute_job.FIELDS, [bar("09:15:00"), bar("09:16:00")])
+    r = reconcile_day(tmp_path, "2026-12-04")
+    assert r["totals"]["before_rt_start"] == 2 and r["totals"]["rt_missing"] == 0 and r["match_rate_pct"] == 100.0

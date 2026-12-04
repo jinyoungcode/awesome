@@ -204,7 +204,8 @@ def main(argv=None) -> int:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps(r, ensure_ascii=False, indent=2), encoding="utf-8")
         t = r["totals"]
-        print(f"{r['date']}: rt 종목 {r['symbols']}, REST 봉 {t['bars_rest']}, rt 누락 {t['rt_missing']}, rt 초과 {t['rt_extra']}, "
+        print(f"{r['date']}: rt 종목 {r['symbols']}, REST 봉 {t['bars_rest']} (rt 기록 시작 전 제외 {t.get('before_rt_start', 0)}), "
+              f"rt 누락 {t['rt_missing']}, rt 초과 {t['rt_extra']}, "
               f"가격 불일치 {t['price_diff']}, 거래량 불일치(>1%) {t['volume_diff']}, 일치율 {r['match_rate_pct']}%")
         print(f"상세: {f}")
         return 0

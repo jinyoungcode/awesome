@@ -28,6 +28,12 @@ def _candidates(repo_root: Path | None) -> list[Path]:
         c.append(Path(os.environ["STOCKKING_DATA_DIR"]).expanduser() / AUTO_FILE_NAME)
     if repo_root:
         c.append(repo_root / "var" / AUTO_FILE_NAME)
+    # 설치된 stockking 패키지가 있는 저장소의 var\ (대표 PC: C:\stockking\awesome\src\stockking → C:\stockking\awesome\var)
+    try:
+        import stockking
+        c.append(Path(stockking.__file__).resolve().parents[2] / "var" / AUTO_FILE_NAME)
+    except Exception:  # noqa: BLE001
+        pass
     return c
 
 
