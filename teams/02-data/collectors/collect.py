@@ -207,6 +207,10 @@ def main(argv=None) -> int:
         print(f"{r['date']}: rt 종목 {r['symbols']}, REST 봉 {t['bars_rest']} (rt 기록 시작 전 제외 {t.get('before_rt_start', 0)}), "
               f"rt 누락 {t['rt_missing']}, rt 초과 {t['rt_extra']}, "
               f"가격 불일치 {t['price_diff']}, 거래량 불일치(>1%) {t['volume_diff']}, 일치율 {r['match_rate_pct']}%")
+        ib = t.get("incomplete_bars")
+        if ib:
+            print(f"  incomplete 봉 {ib['bars']} (가격 불일치 {ib['price_diff']}, 거래량 {ib['volume_diff']}) — 위 불일치 수에서 제외, "
+                  f"완전한 봉만의 일치율 {r['match_rate_complete_pct']}%")
         print(f"상세: {f}")
         return 0
 

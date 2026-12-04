@@ -65,7 +65,11 @@ def reconcile_day(root: Path, day: str, full: bool = False, rt_folder: str = "mi
         # 러너 기록 시작 전(예: 12/4 09:15 시작) 구간은 비교에서 빼고 따로 센다
         rt_times = sorted(k for k in rt if k != AUCTION_KEY)
         start = rt_times[0] if rt_times else None
-        before = [k for k in rest if start and k != AUCTION_KEY and k < start]
+        # 장중에 기록이 시작됐으면(첫 rt 봉 > 09:00) 첫 봉은 분 중간부터라 부분 봉 → 시작 전 구간과 함께 제외
+        late = bool(start) and start > "09:00:00"
+        before = [k for k in rest if late and k != AUCTION_KEY and k <= start]
+        if late:
+            rt.pop(start, None)
         for k in before:
             rest.pop(k)
         out["totals"].setdefault("before_rt_start", 0)
@@ -73,7 +77,16 @@ def reconcile_day(root: Path, day: str, full: bool = False, rt_folder: str = "mi
         miss = sorted(set(rest) - set(rt))
         extra = sorted(set(rt) - set(rest))
         pdiff, vdiff = [], []
+        inc = {t for t, r in rt.items() if str(r.get("incomplete", "")).strip() in ("1", "True", "true")}
         for t in sorted(set(rest) & set(rt)):
+            if t in inc:
+                c = out["totals"].setdefault("incomplete_bars", {"bars": 0, "price_diff": 0, "volume_diff": 0})
+                c["bars"] += 1
+                a, b = rest[t], rt[t]
+                c["price_diff"] += int(any(int(a[k]) != int(b[k]) for k in PRICE))
+                va, vb = effective_volume(a), effective_volume(b)
+                c["volume_diff"] += int(bool(va) and abs(vb - va) / va > VOL_TOL)
+                continue
             a, b = rest[t], rt[t]
             kd = out["by_kind"][_kind(t)]
             if any(int(a[k]) != int(b[k]) for k in PRICE):
@@ -93,6 +106,11 @@ def reconcile_day(root: Path, day: str, full: bool = False, rt_folder: str = "mi
     nb = {"open": 1, "on_hour": 6, "auction": 1}
     out["note"] = ("by_kind: open=09:00 봉, on_hour=10~15시 정각 봉(하루 6개), auction=동시호가, other=나머지. "
                    "정각·시가 봉은 하루 봉의 약 2%뿐이므로 불일치가 몰리면 정각 끊김·시가 단일가 처리 차이를 의심")
+    inc = out["totals"].get("incomplete_bars", {"bars": 0})
+    br_c = out["totals"]["bars_rest"] - inc["bars"]
+    out["match_rate_complete_pct"] = (round((br_c - out["totals"]["rt_missing"] - out["totals"]["price_diff"]) / br_c * 100, 2)
+                                      if br_c > 0 else None)
     br = out["totals"]["bars_rest"]
-    out["match_rate_pct"] = round((br - out["totals"]["rt_missing"] - out["totals"]["price_diff"]) / br * 100, 2) if br else None
+    all_bad = out["totals"]["rt_missing"] + out["totals"]["price_diff"] + inc.get("price_diff", 0)
+    out["match_rate_pct"] = round((br - all_bad) / br * 100, 2) if br else None
     return out

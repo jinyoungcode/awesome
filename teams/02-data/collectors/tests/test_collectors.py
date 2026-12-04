@@ -688,4 +688,21 @@ def test_reconcile_excludes_before_rt_start(tmp_path):
                  [bar(t) for t in ("09:00:00", "09:14:00", "09:15:00", "09:16:00")])
     write_csv_gz(tmp_path / "clean/minute_kr_rt/date=2026-12-04/005930.csv.gz", minute_job.FIELDS, [bar("09:15:00"), bar("09:16:00")])
     r = reconcile_day(tmp_path, "2026-12-04")
-    assert r["totals"]["before_rt_start"] == 2 and r["totals"]["rt_missing"] == 0 and r["match_rate_pct"] == 100.0
+    # 09:00·09:14 + 첫 rt 봉(09:15, 부분 봉) 제외 → 09:16만 비교
+    assert r["totals"]["before_rt_start"] == 3 and r["totals"]["rt_missing"] == 0 and r["match_rate_pct"] == 100.0
+
+
+def test_reconcile_separates_incomplete(tmp_path):
+    from stockking_data.minute_reconcile import reconcile_day
+    from stockking_data.store import write_csv_gz
+    F = minute_job.FIELDS + ["missed_volume", "incomplete"]
+    def bar(t, c, inc=0):
+        return {"date": "2026-12-04", "symbol": "005930", "time": t, "open": c, "high": c, "low": c, "close": c, "volume": 1,
+                "cum_value": "", "missed_volume": 0, "incomplete": inc}
+    write_csv_gz(tmp_path / "clean/minute_kr/date=2026-12-04/005930.csv.gz", minute_job.FIELDS,
+                 [bar(t, 100) for t in ("09:00:00", "09:01:00", "09:02:00", "09:03:00")])
+    write_csv_gz(tmp_path / "clean/minute_kr_rt/date=2026-12-04/005930.csv.gz", F,
+                 [bar("09:00:00", 100), bar("09:01:00", 100), bar("09:02:00", 99, 1), bar("09:03:00", 100)])
+    r = reconcile_day(tmp_path, "2026-12-04")
+    assert r["totals"]["incomplete_bars"] == {"bars": 1, "price_diff": 1, "volume_diff": 0}
+    assert r["totals"]["price_diff"] == 0 and r["match_rate_complete_pct"] == 100.0
