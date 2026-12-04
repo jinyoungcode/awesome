@@ -199,6 +199,12 @@ def main(argv=None) -> int:
     if a.cmd == "minute-reconcile":
         from stockking_data.minute_reconcile import reconcile_day
         root = data_root()
+        # 폴더 이름만 받는다: 'minute_kr_rt_rebuild' (경로나 date=… 를 줘도 이름만 남김)
+        parts = [p for p in Path(a.rt_folder).parts if not p.startswith("date=")]
+        a.rt_folder = parts[-1] if parts else "minute_kr_rt"
+        if not (root / "clean" / a.rt_folder).exists():
+            print(f"[실패] {root / 'clean' / a.rt_folder} 가 없습니다. --rt-folder 에는 clean 아래 폴더 이름만 주세요", file=sys.stderr)
+            return 2
         r = reconcile_day(root, a.date.isoformat(), full=a.full, rt_folder=a.rt_folder)
         f = root / "clean" / a.rt_folder / f"date={a.date.isoformat()}" / "_reconcile.json"
         f.parent.mkdir(parents=True, exist_ok=True)
