@@ -12,6 +12,9 @@
 | 4 | 과최적화 방지 규칙 | 완료 | [EVALUATION.md](EVALUATION.md) §2·§4 |
 | 5 | 리스크관리실 한도 협의 | 협의안 제출, **회신 대기** | [RISK_ALIGNMENT.md](RISK_ALIGNMENT.md) |
 
+## D-064 모의 단타 12/7 시작 — 13회차 (2026-12-04)
+- 모의 운용 설정(감시 40·슬롯·한도), L_TECH 확정(12/10·12/15), 저녁 해석 양식 [PAPER_D_START.md](PAPER_D_START.md)
+
 ## D-063 단타 먼저 — 12회차 (2026-12-04)
 - 단타 백테스트 판정 기준표·대표 요약 양식·모의 운용 규칙 [DAYTRADING_BACKTEST_JUDGMENT.md](DAYTRADING_BACKTEST_JUDGMENT.md) · 결정 요청 Q-T18
 - L_TECH 연기(D-063), 아침 승인 대신 알림(D-062) [L_TECH_PLAN.md](L_TECH_PLAN.md) §7
