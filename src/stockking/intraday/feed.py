@@ -40,7 +40,8 @@ F_SYMBOL, F_TIME, F_PRICE, F_OPEN, F_VOL, F_ACC_VOL, F_ACC_VALUE = 0, 1, 2, 7, 1
 
 
 def data_root() -> Path:
-    return Path(os.environ.get("STOCKKING_DATA_ROOT") or Path.home() / "stockking-data")
+    return Path(os.environ.get("STOCKKING_DATA_ROOT") or os.environ.get("STOCKKING_DATA_DIR")
+                or Path.home() / "stockking-data")
 
 
 def assert_paper_ws(uri: str) -> None:

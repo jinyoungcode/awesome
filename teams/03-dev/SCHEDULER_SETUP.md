@@ -1,0 +1,78 @@
+# 대표 PC 매일 작업 — Windows 작업 스케줄러 (대표 결정 12/4)
+
+> 작성: 프로그램 생성팀 / 2026-12-04. 배경: 12/4 아침 작업이 Claude 세션 재시작으로 빠짐(시세 기록 09:15 시작). 이제 매일 작업은 Claude 세션과 무관하게 Windows 가 실행합니다.
+> 실계좌 주문은 여전히 잠금(`LIVE_TRADING_APPROVED=False`). 이 작업들은 **모의투자 일정과 시세 기록만** 합니다.
+
+## 1. 작업 목록 (평일)
+| 작업 | 시각 | 하는 일 | 실패 시 |
+|---|---|---|---|
+| `StockKing_morning` | 08:05 | 코드 갱신(`git pull --ff-only`) → 테스트 → 장부 시작점 → 시작 전 점검 → 연결 점검 → S02 제출(오늘 실행할 계획이 있을 때만) | **그 자리에서 중단**(주문 단계까지 가지 않음) |
+| `StockKing_ws` | 08:50 | 실시간 시세 기록 ~15:40 (모의 키, 주문 없음) | 기록 프로그램이 자체 재접속 |
+| `StockKing_cancel` | 15:15 | S02 지정가 잔량 취소(모의). 실전 sweep 은 **승인 뒤에만**(지금은 비활성) | 경보 |
+| `StockKing_close` | 15:45 | 체결 반영 → 장부·잔고 대사 → 주문 대사 → 신호 일치 → 점검표 | 한 단계가 실패해도 나머지 계속 |
+| `StockKing_evening` | 18:35 | 자료 워크트리 갱신 → 당일 분봉 → 실시간 분봉 대조 → S02 입력 → 일봉 점검 → 다음 거래일 계획 | 입력·계획 실패 시 중단(계획 파일 안 바뀜) |
+
+모든 작업 공통:
+- **휴장일**이면 아무것도 하지 않고 끝납니다. 휴장일 목록은 프로그램에 2027-01-01 까지 들어 있고, 자료팀이 `%USERPROFILE%\stockking-data\calendar\kr_holidays.txt`(한 줄에 `YYYY-MM-DD`)를 두면 그것도 씁니다. 2027-02 부터는 이 파일이 있어야 합니다(없으면 로그에 경고).
+- **중복 실행 방지**: 같은 작업이 이미 돌고 있으면 건너뜁니다(종료코드 3).
+- **늦게 깨어났을 때**: PC 가 꺼져 있다가 늦게 실행되면, 마감 시각(morning 08:45, ws 15:30, cancel 15:25, close 23:00, evening 23:30)을 넘긴 작업은 하지 않고 경보를 남깁니다. 예를 들어 10시에 켜져도 아침 주문을 늦게 내지 않습니다.
+- **로그**: `%USERPROFILE%\stockking-data\ops_log\<날짜>_<작업>.log`
+- **경보**: 실패하면 `ops_log\ALERT_<날짜>_<작업>.txt`. 텔레그램은 알림 모듈 구현 뒤 자동으로 연결됩니다.
+- **종료코드**: 0 정상·휴장, 1 실패(경보), 3 이미 실행 중.
+
+## 2. 등록 (대표님이 직접, 5분)
+PowerShell(관리자 아님)에서:
+```powershell
+cd C:\stockking\awesome
+& "C:\Program Files\Git\cmd\git.exe" pull
+powershell -ExecutionPolicy Bypass -File scripts\scheduler\register_tasks.ps1 -WhatIf
+```
+▶ `[미리보기] StockKing_morning 평일 08:05 …` 5줄이 나오면 내용을 확인한 뒤 등록:
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\scheduler\register_tasks.ps1
+```
+▶ `등록: StockKing_morning 평일 08:05 다음 실행 …` 5줄과 `완료.`
+- 등록 방식: 현재 사용자 계정, **사용자가 로그온할 때만 실행**(비밀번호를 Windows 에 저장하지 않음), **절전 중이면 깨워서 실행**.
+- 그래서 PC 는 **켜져 있고(절전 가능) 로그인 상태**여야 합니다. 로그아웃·재부팅 후 로그인하지 않으면 실행되지 않습니다.
+- 12/4 안내했던 `StockKing_ws_record` 작업이 있으면 자동으로 정리합니다.
+
+## 3. 하루 확인 방법
+```powershell
+Get-ChildItem "$env:USERPROFILE\stockking-data\ops_log\ALERT_*"          # 없으면 정상
+Get-Content "$env:USERPROFILE\stockking-data\ops_log\$(Get-Date -Format yyyyMMdd)_morning.log" -Tail 20
+```
+미리보기만(아무것도 실행 안 함): `powershell -ExecutionPolicy Bypass -File scripts\scheduler\run_task.ps1 -Job evening -WhatIf`
+지금 한 번 실행: 작업 스케줄러 > StockKing > 작업 우클릭 > 실행 (또는 `-WhatIf` 없이 위 명령).
+휴장일 확인: `.\.venv\Scripts\python.exe -m stockking.ops.scheduler trading-day 2026-12-25`
+
+## 4. 해제
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\scheduler\unregister_tasks.ps1 -WhatIf
+powershell -ExecutionPolicy Bypass -File scripts\scheduler\unregister_tasks.ps1
+```
+기록·장부 파일은 지우지 않습니다.
+
+## 5. 환경 (run_task.ps1 이 비어 있을 때만 채움)
+| 항목 | 값 |
+|---|---|
+| git | `C:\Program Files\Git\cmd\git.exe` (`STOCKKING_GIT`) |
+| python | `.venv\Scripts\python.exe`, `PYTHONUTF8=1` |
+| `STOCKKING_SECRETS_FILE` | `%APPDATA%\stockking\secrets.env` |
+| `STOCKKING_DATA_DIR` | `%USERPROFILE%\stockking-data` |
+| `STOCKKING_OPERATING_CAPITAL` | `auto` |
+| `STOCKKING_ACCOUNT` | 항상 지움(모의 일정 — live 가 섞이지 않게) |
+| 자료 워크트리 | `C:\stockking\awesome-data` (evening 이 `origin/claude/stock-king-02-data` 로 갱신, `STOCKKING_DATA_WORKTREE` 로 바꿀 수 있음) |
+| 구성종목 | `stockking-data\constituents\kospi200.csv`·`kosdaq150.csv` |
+| 시세 기록 종목 | `stockking-data\watch_p0.txt` |
+| S02 입력 | `stockking-data\s02_inputs\<날짜>` → 계획 `var\s02\last_plan.json`(실행일 = 다음 거래일) |
+
+## 6. 안전 장치
+- 실계좌 단계는 이 실행기가 직접 하지 않습니다. 실전 L_TECH 가 승인되면 cancel 작업에 sweep 을 붙이되, `LIVE_TRADING_APPROVED=True` **그리고** `run_approval --check` 통과일 때만 실행합니다(D-057·D-060).
+- 실전 키 REST 백필은 장 마감 뒤에만(LIVE_SETUP §5) — evening 작업은 모의 키만 씁니다.
+- 아침 작업은 테스트가 실패하면 주문 단계 전에 멈춥니다.
+- 코드: `src/stockking/ops/scheduler.py`, `scripts/scheduler/*.ps1`, 테스트 `tests/test_scheduler.py`(실제 명령 실행 없음, 순서·중단·잠금·휴장·늦은 시작·경보 확인).
+
+## 7. 열린 항목
+- 15:15 모의 잔량 취소는 총괄 목록에 없었지만 기존 모의 일정(paper_day `cancel`)에 있어 넣었습니다. 빼려면 알려 주세요.
+- bars-audit 는 직전 입력 폴더의 bars.csv 와 비교 + 당일 분봉 대조로 돌립니다. 자료팀 기준이 다르면 알려 주세요.
+- 이 PC 의 Windows 에서 실제 등록·실행은 아직 확인 전입니다(이 저장소 테스트는 Linux 에서 실행). 첫 등록 뒤 `-WhatIf` 결과와 저녁 evening 로그를 보내 주세요.

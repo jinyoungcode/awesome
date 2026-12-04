@@ -57,13 +57,5 @@ cd C:\stockking\awesome
 | `접속 실패` 가 계속 반복됨 | 모의 서버 점검 시간일 수 있습니다. 출력 문구를 그대로 보내 주세요 |
 | `subscribe_fail` 에 종목이 있음 | 응답 문구(예: MAX SUBSCRIBE OVER)를 보내 주세요. 감시 종목 수를 줄입니다 |
 
-## 자동 시작(작업 스케줄러) — 12/4 늦은 시작 대응
-12/4 기록이 09:15 에 시작됐습니다. 대표PC 세션 앱이 재시작되면서 세션이 걸어 둔 대기 작업(08:55)이 사라졌기 때문입니다. 세션과 무관하게 돌도록 Windows 작업 스케줄러에 걸 수 있습니다(대표님이 직접 실행, 주문 없음):
-```powershell
-cd C:\stockking\awesome
-git pull
-powershell -ExecutionPolicy Bypass -File scripts\register_ws_record_task.ps1
-```
-▶ `등록 완료: StockKing_ws_record — 평일 08:50 시작, 다음 실행 …`. 해제는 `-Remove`. 로그 `var\logs\ws_record_<날짜>.log`.
-- 본인 계정으로 로그인해 있을 때만 실행(비밀번호 저장 없음). PC 가 켜져 있고 로그인 상태면 됩니다.
-- 주문·계좌 조회 작업(paper_day 단계)은 여기 넣지 않습니다 — 지금처럼 확인하며 실행.
+## 자동 시작(작업 스케줄러)
+12/4 기록이 09:15 에 늦게 시작된 뒤 대표 결정으로 매일 작업 전체를 작업 스케줄러로 옮겼습니다. 시세 기록은 `StockKing_ws`(평일 08:50) 작업입니다 → `SCHEDULER_SETUP.md`.
