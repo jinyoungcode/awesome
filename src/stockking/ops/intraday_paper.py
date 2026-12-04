@@ -156,6 +156,7 @@ def run(until: str, data_root: Path) -> int:
     runner.bar_source = lambda s, m: bars.bars.get(s, {}).get(m)
     runner.incomplete_source = lambda s, m: (m in bars.incomplete or (s, m) in bars.incomplete_sym
                                              or getattr(bars.bars.get(s, {}).get(m), "missed_volume", 0) > 0)
+    runner.rest_minutes = lambda sym: kis.inquire_minute_today(sym, "091500")    # RT3 OR 구간 보정
     rec.on_tick, rec.on_loop = runner.on_tick, runner.on_loop
     try:
         st = rec.run(until_hhmm=until)
@@ -215,6 +216,13 @@ def replay(raws: list[Path], day: date, data_root: Path, enabled: frozenset, out
     runner.incomplete_source = lambda s, m: (m in bars.incomplete or (s, m) in bars.incomplete_sym
                                              or getattr(bars.bars.get(s, {}).get(m), "missed_volume", 0) > 0)
     syms = set(cand["symbols"])
+
+    def rest_file(sym: str) -> list[dict]:       # 재생에서는 그날 저장된 REST 분봉(clean/minute_kr)으로 보정
+        f = data_root / "clean" / "minute_kr" / f"date={day.isoformat()}" / f"{sym}.csv.gz"
+        with gzip.open(f, "rt", encoding="utf-8") as fh:
+            return [{"time": r["time"][:5], **{k: int(r[k]) for k in ("open", "high", "low", "close", "volume")},
+                     "cum_value": int(r["cum_value"]) if r.get("cum_value") else None} for r in csv.DictReader(fh)]
+    runner.rest_minutes = rest_file
     n = 0
     for path in sorted(raws):
         with gzip.open(path, "rt", encoding="utf-8") as fh:

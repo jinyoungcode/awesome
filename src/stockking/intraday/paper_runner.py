@@ -283,6 +283,7 @@ class PaperRunner:
                     sigs.append(s2)
         if m == "09:14":
             self._select_watch()
+            self._correct_or_bars()
         if m == self.p01.entry_deadline and "D01" in self.enabled:
             for sym in self.watch:
                 d, st = self.d01[sym], self.days[sym]
@@ -330,6 +331,45 @@ class PaperRunner:
                                     and not any(b.t <= "09:14" for b in self.days[s].bars)])
         self.log(f"관심 종목 {len(self.watch)}개: {', '.join(self.watch)}")
         self._save()
+
+    rest_minutes = None   # callable(sym) -> [{"time": "HH:MM", open…cum_value}] 당일 REST 분봉(RT3 보정)
+
+    def _correct_or_bars(self) -> None:
+        """RT3(매매팀 D01 §11.3): 관심 종목의 OR 구간(09:00~09:14) 봉이 incomplete·결측이면 REST 당일 분봉으로 바꾼다.
+        실시간 첫 봉은 장전 시간외 누적·체결 누락 때문에 거의 늘 incomplete 로 표시되므로, 보정 없이는 D01 이 매일 제외된다
+        (12/3 재생에서 확인). 보정 실패면 그대로 두어 D01 이 OR_INCOMPLETE 로 그날 건너뜀."""
+        end = f"09:{self.p01.or_minutes - 1:02d}" if self.p01.or_minutes <= 60 else "09:59"
+        for sym in self.watch:
+            st = self.days[sym]
+            orb = [b for b in st.bars if "09:00" <= b.t <= end]
+            if len(orb) >= self.p01.or_minutes and not any(b.incomplete for b in orb):
+                continue
+            if self.rest_minutes is None:
+                self.journal.write("intraday_or_correction", symbol=sym, ok=False, reason="REST 보정 경로 없음")
+                continue
+            try:
+                rows = [r for r in self.rest_minutes(sym) if "09:00" <= r["time"] <= end]
+            except Exception as e:      # noqa: BLE001
+                self.journal.write("intraday_or_correction", symbol=sym, ok=False, reason=repr(e)[:200])
+                continue
+            if len(rows) < self.p01.or_minutes:
+                self.journal.write("intraday_or_correction", symbol=sym, ok=False, reason=f"REST 봉 {len(rows)}개")
+                continue
+            new = DayState(sym, st.prev_close)
+            prev = None
+            for r in rows:
+                cum = r.get("cum_value")
+                val = (cum - prev if prev is not None else cum) if cum else None
+                prev = cum if cum else prev
+                new.add(MBar(r["time"], r["open"], r["high"], r["low"], r["close"], r["volume"], val, False))
+            for b in st.bars:
+                if b.t > end:
+                    new.add(b)
+            self.days[sym] = new
+            if prev:
+                self.last_cum[sym] = max(prev, self.last_cum.get(sym, 0))
+            self.journal.write("intraday_or_correction", symbol=sym, ok=True, bars=len(rows),
+                               replaced_incomplete=sum(1 for b in orb if b.incomplete), missing=self.p01.or_minutes - len(orb))
 
     # ------------------------------------------------------------ 진입
     def _skip(self, s: Signal, why: str) -> None:

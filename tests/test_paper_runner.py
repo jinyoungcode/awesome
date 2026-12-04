@@ -279,3 +279,25 @@ def test_zero_entry_reasons_are_logged(env):
     assert st and st[0]["status"] == "NO_SIGNAL" and st[0]["closes_above_or"] >= 1
     wl = events(env, "intraday_watchlist")[0]
     assert wl["screened"][0]["symbol"] == "012345" and "no_data" in wl
+
+
+def test_or_bars_incomplete_are_corrected_from_rest(env):
+    """대표PC 12/6 재생: 실시간 09:00 봉이 늘 incomplete(장전 누적·체결 누락)라 D01 이 매일 OR_INCOMPLETE 로 제외됨
+    → RT3: 09:15 에 REST 당일 분봉으로 OR 구간을 바꿔 판정."""
+    r = env["make"]()
+    r.incomplete_source = lambda s, m: m == "09:00:00"
+    rest = [{"time": k[:5], "open": b.open, "high": b.high, "low": b.low, "close": b.close, "volume": b.volume,
+             "cum_value": b.cum_value} for k, b in sorted(env["bars"].items()) if k < "09:15:00"]
+    r.rest_minutes = lambda sym: rest
+    run_until(r, env, "09:34")
+    assert events(env, "intraday_or_correction")[0]["ok"] is True
+    assert len(events(env, "intraday_entry_sent")) == 1
+
+
+def test_or_incomplete_without_rest_skips_day(env):
+    r = env["make"]()
+    r.incomplete_source = lambda s, m: m == "09:00:00"
+    run_until(r, env, "09:34")
+    assert not events(env, "intraday_entry_sent")
+    st = events(env, "intraday_d01_status")
+    assert st and st[0]["reason"] == "OR_INCOMPLETE"

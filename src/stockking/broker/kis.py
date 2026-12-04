@@ -45,6 +45,7 @@ DAILY_ORDER_VARIANTS = (
     ("VTTC8001R", {}),
 )
 TR_PRICE = "FHKST01010100"            # 현재가 (실전·모의 공통)
+TR_MINUTE_TODAY = "FHKST03010200"     # 당일 분봉(시세, 1회 30건) — 장중 러너 OR 구간 보정(RT3)
 
 # 모의투자 해외주식(미국) 주문 TR ID (D-006, 공식 문서 재확인 필요)
 TR_PAPER_US_BUY = "VTTT1002U"
@@ -326,6 +327,24 @@ class KisPaperClient:
                                                             "FID_INPUT_ISCD": symbol}), "현재가 조회")
         out = res.get("output") or {}
         return {"price": int(out.get("stck_prpr", 0)), "base_price": int(out.get("stck_sdpr", 0))}
+
+    def inquire_minute_today(self, symbol: str, hour: str = "091500") -> list[dict]:
+        """당일 1분봉(hour 이전 최대 30건), 시각 오름차순. 행: time(HH:MM), open·high·low·close·volume·cum_value."""
+        res = self._ok(self._call("GET", "/uapi/domestic-stock/v1/quotations/inquire-time-itemchartprice",
+                                  self._headers(TR_MINUTE_TODAY),
+                                  {"FID_ETC_CLS_CODE": "", "FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": symbol,
+                                   "FID_INPUT_HOUR_1": hour, "FID_PW_DATA_INCU_YN": "N"}), "당일 분봉 조회")
+        today = time.strftime("%Y%m%d")
+        out = []
+        for r in res.get("output2") or []:
+            if r.get("stck_bsop_date") not in (None, "", today):
+                continue
+            t = r.get("stck_cntg_hour", "")
+            out.append({"time": f"{t[:2]}:{t[2:4]}", "open": int(r.get("stck_oprc", 0) or 0),
+                        "high": int(r.get("stck_hgpr", 0) or 0), "low": int(r.get("stck_lwpr", 0) or 0),
+                        "close": int(r.get("stck_prpr", 0) or 0), "volume": int(r.get("cntg_vol", 0) or 0),
+                        "cum_value": int(r.get("acml_tr_pbmn", 0) or 0)})
+        return sorted(out, key=lambda x: x["time"])
 
     def inquire_balance(self) -> dict:
         """잔고. 반환: {'cash': 예수금, 'total_equity': 총평가, 'positions': {종목: (수량, 평균가)}}"""
