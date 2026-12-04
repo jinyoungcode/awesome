@@ -33,7 +33,13 @@ def stale_alert(disconnect_at: list[str], down_seconds: float) -> bool:
 
 def backfill_minutes(disconnect_at: list[str]) -> list[str]:
     """끊김이 걸친 분(HH:MM) — 장중 러너가 REST 당일 분봉으로 덮어쓸 대상."""
-    return sorted({t[:5] for t in disconnect_at})
+    from datetime import datetime, timedelta
+    from ..intraday.feed import GAP_LEAD_MINUTES
+    out = set()
+    for t in disconnect_at:
+        d = datetime.strptime(t[:5], "%H:%M")
+        out |= {(d - timedelta(minutes=k)).strftime("%H:%M") for k in range(GAP_LEAD_MINUTES + 1)}
+    return sorted(out)
 
 
 def analyze_raw(path: Path) -> dict:
@@ -73,7 +79,7 @@ def rebuild_from_raw(paths: list[Path], out_dir: Path | None) -> dict:
     out_dir 를 주면 그 폴더에 종목별 csv.gz 를 쓴다(원래 minute_kr_rt 는 건드리지 않음)."""
     import gzip
     from datetime import datetime, timedelta
-    from ..intraday.feed import BarBuilder, parse_message, write_csv_gz
+    from ..intraday.feed import GAP_LEAD_MINUTES, BarBuilder, parse_message, write_csv_gz
     day, bars, msgs, ticks, down_at = None, None, 0, 0, None
     for path in sorted(paths):
         with gzip.open(path, "rt", encoding="utf-8") as fh:
@@ -93,7 +99,8 @@ def rebuild_from_raw(paths: list[Path], out_dir: Path | None) -> dict:
                 elif k == "disconnect":
                     down_at = ts
                 elif k == "connect" and down_at is not None:
-                    t = down_at.replace(second=0, microsecond=0)
+                    # 12/4 실측: 끊기기 직전 분(09:28·09:31) 체결도 전송 중 유실 → 직전 분부터 표시
+                    t = down_at.replace(second=0, microsecond=0) - timedelta(minutes=GAP_LEAD_MINUTES)
                     while t <= ts:
                         bars.mark_incomplete(t.strftime("%H%M%S"))
                         t += timedelta(minutes=1)

@@ -33,6 +33,7 @@ FIELDS = ["date", "symbol", "time", "open", "high", "low", "close", "volume", "c
 # incomplete: 1 = 끊김 구간에 걸친 분이거나 missed_volume>0 → REST 보충 대상(자료팀 제안 ①)
 STALE_RECONNECT_SEC = 90                 # 시세·PINGPONG 모두 없으면 재접속
 MAX_SYMBOLS = 40                         # 구독 상한 실측 전 보수적 제한(체결가만)
+GAP_LEAD_MINUTES = 1                     # 끊김 표시를 끊긴 분 1분 전부터(전송 중 유실분)
 HOURLY_CUT_WINDOW_SEC = 10               # 정각 서버 정리로 보는 범위(:00:00~:00:10)
 CLOSE_AUCTION_LABEL = "15:32:00"
 # H0STCNT0 필드 위치(KIS 실시간 체결가): 0 종목, 1 체결시각 HHMMSS, 2 현재가, 12 체결량, 13 누적거래량, 14 누적거래대금
@@ -276,7 +277,8 @@ class Recorder:
 
     def _mark_gap(self, start, end) -> None:
         """끊긴 시각 ~ 재구독 시각에 걸친 모든 분을 incomplete 로 표시(전 종목)."""
-        t = start.replace(second=0, microsecond=0)
+        # 12/4 실측: 끊기기 직전 분(09:28·09:31) 체결도 전송 중 유실 → 직전 분부터 표시
+        t = start.replace(second=0, microsecond=0) - timedelta(minutes=GAP_LEAD_MINUTES)
         while t <= end:
             self.bars.mark_incomplete(t.strftime("%H%M%S"))
             t += timedelta(minutes=1)

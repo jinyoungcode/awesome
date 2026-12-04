@@ -229,7 +229,7 @@ def test_hourly_server_cuts_do_not_trip_stale_alert():
     assert stale_alert(cuts, 7.5) is False
     assert stale_alert(cuts, 61.0) is True                          # 누적 60초 초과는 유형과 무관하게 경보
     assert stale_alert(cuts + ["10:12:00", "11:40:00", "13:05:00"], 10.0) is True
-    assert backfill_minutes(cuts[:2] + ["09:00:05"]) == ["09:00", "10:00"]
+    assert backfill_minutes(cuts[:2] + ["09:00:05"]) == ["08:59", "09:00", "09:59", "10:00"]
 
 
 def test_missed_volume_from_cumulative_and_incomplete_minutes():
@@ -269,7 +269,7 @@ def test_rebuild_from_raw(tmp_path):
             fh.write(json.dumps({"ts": f"2026-12-03T{t}+09:00", "kind": k, **extra}) + "\n")
     out = rebuild_from_raw([p], tmp_path / "rb")
     assert out["data_msgs"] == 3 and out["ticks"] == 4 and out["missed_volume_total"] == 17
-    assert out["incomplete_minutes"] == ["10:00"]
+    assert out["incomplete_minutes"] == ["09:59", "10:00"]          # 끊기기 직전 분부터(12/4 실측)
     s = out["symbols"]["005930"]
     assert s["missed_minutes"] == ["09:00", "10:00"] and s["first_tick"] == {"time": "090000", "vol": 10, "acc_vol": 10}
     assert (tmp_path / "rb" / "date=2026-12-03" / "005930.csv.gz").exists()
