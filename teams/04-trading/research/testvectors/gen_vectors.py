@@ -38,7 +38,8 @@ S = "TEST01"; prev_close = 10000
 bars = []
 # OR 09:00~09:14: 고가 최대 10,300, 저가 최소 10,050, 거래량 20,000
 or_path = [(10100,10200,10050,10150),(10150,10300,10100,10250)] + [(10200,10280,10150,10220)]*13
-for i,(o,h,l,c) in enumerate(or_path): bars.append(mk(S, hm(i), o,h,l,c, 20000))
+# 09:00 봉 = 시가 단일가 포함 → 거래량 300,000 (E4 평균에서 제외돼야 함, D01 v0.4)
+for i,(o,h,l,c) in enumerate(or_path): bars.append(mk(S, hm(i), o,h,l,c, 300000 if i == 0 else 20000))
 # 09:15~09:31: 범위 안, 거래량 15,000 (09:20 봉: 종가 10,310 돌파지만 거래량 부족 → 신호 아님)
 for i in range(15, 32):
     if i == 20: bars.append(mk(S, hm(i), 10250, 10320, 10240, 10310, 15000))
@@ -52,7 +53,9 @@ write("d01_case1.csv", bars)
 
 orb = [b for b in bars if b[0][11:16] < "09:15"]
 or_high = max(b[3] for b in orb); or_low = min(b[4] for b in orb)
-or_avg_val = sum(b[5]*b[6] for b in orb) / len(orb)
+or_avg_bars = [b for b in orb if b[0][11:16] != "09:00"]  # D01 v0.4: 09:00 봉 제외
+or_avg_val = sum(b[5]*b[6] for b in or_avg_bars) / len(or_avg_bars)
+or_avg_incl_0900 = sum(b[5]*b[6] for b in orb) / len(orb)
 sig = None; checks = []
 for b in bars:
     t = b[0][11:16]
@@ -72,12 +75,12 @@ R = bt_fill - stop
 exp_d01_1 = {
   "symbol": S, "prev_close": prev_close, "or_minutes": 15, "or_high": or_high, "or_low": or_low,
   "or_range_pct": round((or_high/or_low - 1)*100, 3),
-  "or_avg_1min_value": or_avg_val, "breakout_checks": checks, "signal_bar": sig,
+  "or_avg_1min_value": or_avg_val, "or_avg_1min_value_if_0900_included_WRONG": or_avg_incl_0900, "breakout_checks": checks, "signal_bar": sig,
   "entry_bar": "09:33", "backtest_fill_before_slippage": bt_fill,
   "backtest_fill_after_slippage_KOSPI_0.10pct": round(bt_fill*1.001, 2),
   "init_stop_on_raw_fill": round(stop, 2), "R": round(R, 2),
   "target_2R_tick_ceil": ceil_tick(bt_fill + 2*R),
-  "note": "09:20 봉은 종가 10,310 > OR_high 이지만 거래대금 부족으로 신호 아님. 첫 신호는 09:32 → 09:33 시가 체결."
+  "note": "E4 평균은 09:01~09:14 봉(09:00 시가 단일가 봉 제외). 09:00을 넣으면 평균이 커져 09:32 신호가 사라짐(틀린 구현 판별용). 09:20 봉은 종가 10,310 > OR_high 이지만 거래대금 부족으로 신호 아님. 첫 신호는 09:32 → 09:33 시가 체결."
 }
 
 # ---------------- D01 case 2: OR 폭 1% 미만 → 그날 제외 ----------------
