@@ -228,3 +228,8 @@ class IntradayStrategy(Protocol):
   - 가격(고가·저가)은 누락 체결을 알 수 없으므로 `incomplete=1` 봉은 장중 REST 보충(②)으로 덮어씁니다. 보충 우선순위: 거래량 조건이 걸린 종목의 직전 분 → 정각 분 → 나머지.
 - **자료팀 권고 반영(12/3 밤):** 분봉 `volume` 칸 자체를 누적량 차분 기준(받은 체결 + `missed_volume`)으로 바꿨습니다. 받은 체결 합은 `volume − missed_volume`. 로더 변경 불필요. 첫 체결 전 누적(장전 시간외·시가 단일가 미수신 구분 불가)은 넣지 않으므로 그 봉은 `incomplete=1` → REST 보충 대상.
 - **진입 규칙(매매팀 검토 요청, 04-trading INBOX):** 신호 판정에 쓰는 직전 봉이 `incomplete=1` 이면 REST 보충 전까지 그 종목 신규 진입 보류(청산은 막지 않음).
+- **거래량 칸 기준 하나로 확정(12/4, 자료팀 이중 합산 우려):**
+  - `volume` = **최종 거래량**(누적량 차분 기준). 로더는 `missed_volume` 을 더하지 않습니다.
+  - `volume_received` = 받은 체결 합(새 칸). 이 칸이 없는 a382bfd 기록(12/4 장중 기록, 12/3 rebuild)도 `volume` 은 이미 최종값이고, 받은 체결 합은 `volume − missed_volume`.
+  - `missed_volume` 칸이 없는 파일(12/3 원래 기록)은 `volume` = 받은 체결 합(보정 전).
+  - 검증: 12/3 rebuild 대조 거래량 불일치 103 → 7, 일치율 99.93%, 누락·초과 0(대표PC 12/4).

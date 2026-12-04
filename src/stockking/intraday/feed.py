@@ -26,7 +26,8 @@ KST = timezone(timedelta(hours=9))
 PAPER_WS_URI = "ws://ops.koreainvestment.com:31000"
 _LIVE_WS_MARKERS = (":21000",)          # 실전 웹소켓 — 코드에서 거부 목록으로만 사용
 TR_TRADE = "H0STCNT0"                   # 국내주식 실시간 체결가
-FIELDS = ["date", "symbol", "time", "open", "high", "low", "close", "volume", "cum_value", "missed_volume", "incomplete"]
+FIELDS = ["date", "symbol", "time", "open", "high", "low", "close", "volume", "cum_value", "missed_volume", "incomplete", "volume_received"]
+# 기준 하나(자료팀 12/4 합의): volume 은 최종값 — 로더는 더하지 않는다. volume_received = 받은 체결 합(= volume − missed_volume).
 # volume: 누적거래량(ACML_VOL) 차분 기준 = 받은 체결량 + missed_volume (자료팀 12/3 권고 ①, REST 와 99.7% 일치)
 # missed_volume: 누적거래량(ACML_VOL) 증가분 − 받은 체결량 합 → 받지 못한 체결량(12/3 대조의 'rt 적음' 진단·보정용)
 # incomplete: 1 = 끊김 구간에 걸친 분이거나 missed_volume>0 → REST 보충 대상(자료팀 제안 ①)
@@ -173,6 +174,7 @@ class BarBuilder:
         return [{"date": self.day, "symbol": symbol, "time": k, "open": b.open, "high": b.high, "low": b.low,
                  "close": b.close, "volume": b.volume + b.missed_volume, "cum_value": "" if b.cum_value is None else b.cum_value,
                  "missed_volume": b.missed_volume,
+                 "volume_received": b.volume,
                  "incomplete": int(b.missed_volume > 0 or k in self.incomplete or (symbol, k) in self.incomplete_sym)}
                 for k, b in sorted(self.bars.get(symbol, {}).items())]
 

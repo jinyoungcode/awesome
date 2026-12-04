@@ -48,7 +48,7 @@ def test_bar_builder_interval_start_auction_and_gaps():
     assert [r["time"] for r in rows] == ["09:00:00", "09:02:00", "15:19:00", "15:32:00"]
     assert rows[0] | {} == {"date": "2026-12-03", "symbol": "005930", "time": "09:00:00", "open": 182500,
                            "high": 183000, "low": 182000, "close": 182000, "volume": 17, "cum_value": 7,
-                           "missed_volume": 0, "incomplete": 0}
+                           "missed_volume": 0, "incomplete": 0, "volume_received": 17}
     assert rows[-1]["close"] == 191700 and rows[-1]["volume"] == 100   # 동시호가 1행(15:32:00), 시간외 제외
     assert [feed.session_of(x) for x in ("085959", "090000", "151959", "152000", "153959", "154000")] == \
         ["PRE_OPEN", "CONTINUOUS", "CONTINUOUS", "CLOSE_AUCTION", "CLOSE_AUCTION", "AFTER_HOURS"]
@@ -247,6 +247,7 @@ def test_missed_volume_from_cumulative_and_incomplete_minutes():
     rows = {r["time"]: r for r in b.rows("005930")}
     assert rows["09:00:00"]["missed_volume"] == 15 and rows["09:00:00"]["incomplete"] == 1
     assert rows["09:00:00"]["volume"] == 50 + 10 + 5 + 15                      # 받은 65 + 누락 15 = 누적 차분
+    assert rows["09:00:00"]["volume_received"] == 65
     assert rows["09:01:00"]["missed_volume"] == 0 and rows["09:01:00"]["incomplete"] == 0
     assert rows["10:00:00"]["incomplete"] == 1 and rows["10:00:00"]["missed_volume"] == 0
     assert b.open_base["005930"] == ("090000", 50, 1050)
