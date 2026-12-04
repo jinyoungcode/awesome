@@ -25,6 +25,10 @@ dist/
 
 # --- 자료팀 입력 데이터(유료·약관 제한 가능) — 저장소에 올리지 않음 ---
 data/
+# 매매팀 합성 테스트 벡터(실데이터 아님)는 커밋 — 12/4 PC 수집 오류 수정
+!tests/data/
+!tests/data/testvectors/
+!tests/data/testvectors/**
 
 # --- Claude Code 로컬 설정(개인 권한·경로) — 커밋 금지 ---
 .claude/settings.local.json
