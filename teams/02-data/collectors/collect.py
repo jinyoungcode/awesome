@@ -117,6 +117,8 @@ def main(argv=None) -> int:
         if name in ("minute", "minute-backfill"):
             p.add_argument("--live-quotes", action="store_true",
                            help="D-041 실전 앱키 시세 전용(약 14건/초). 키 파일 ~/.config/stockking/secrets_live_quotes.env")
+        if name == "minute":
+            p.add_argument("--force-symbols", default="", help="이미 받은 날이라도 이 종목들은 다시 받아 덮어씀(쉼표 구분)")
         if name == "minute-backfill":
             p.add_argument("--days", type=int, default=260, help="오늘부터 거슬러 올라갈 평일 수")
             p.add_argument("--max-days", type=int, default=None, help="이번 실행에서 채울 최대 일수")
@@ -397,6 +399,13 @@ def main(argv=None) -> int:
     root = data_root()
     syms = _symbols(a, root)
     if a.cmd == "minute":
+        force = [x.strip().zfill(6) for x in a.force_symbols.split(",") if x.strip()]
+        if force:
+            done = root / "clean" / "minute_kr" / f"date={a.date.isoformat()}" / "_done.txt"
+            if done.exists():
+                keep = [x for x in read_lines(done) if x not in force]
+                done.write_text("".join(f"{x}\n" for x in keep), encoding="utf-8")
+            syms = force
         r = minute_job.collect_day(q, root, a.date, syms)
         print(json.dumps({**r, "empty": len(r.get("empty", []))}, ensure_ascii=False))
     else:

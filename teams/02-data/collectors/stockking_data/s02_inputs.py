@@ -220,6 +220,8 @@ def build(q, T: date, kospi200: list[str], kosdaq150: list[str], out: Path,
         "regime": regime,
         "t_row_check": t_check,
         "warnings": ([f"T_ROW_FIXED {t_check['replaced']}/{t_check['checked']} — T일 일봉을 KRX 분봉 기준으로 교체"] if t_check["replaced"] else [])
+                    + ([f"T_ROW_NO_AUCTION {len(t_check['no_auction'])}종목 — 동시호가 봉 없음, 종가 = 마지막 연속매매가(다음 날 확정값으로 대체됨): "
+                        + ",".join(t_check["no_auction"][:20])] if t_check.get("no_auction") else [])
                     + [f"REGIME_ON {nm}" + (" (전환)" if st["changed"] else "") for nm, st in regime.items() if st["on"]]
                     + [f"REGIME_OFF 전환 {nm}" for nm, st in regime.items() if st["changed"] and not st["on"]],
         "index_rows": {"KOSPI200": len(k2), "KOSDAQ150": len(kq), "kosdaq150_code": kq_code},
@@ -384,6 +386,18 @@ def fix_t_row(q, minute_root: Path, symbol: str, T: date, bars: list[dict], t_ch
             write_csv_gz(f, minute_job.FIELDS, mrows)
             add_lines(f.parent / "_done.txt", [symbol])
     kb = krx_bar_from_minutes(mrows)
+    if kb is not None and kb["close_session"] != "CLOSE_AUCTION":
+        # 동시호가 봉이 없으면(12/3 053800 사례) 한 번 다시 받아 본다 — 그래도 없으면 마지막 연속매매가로 두고 경고
+        try:
+            _, fresh = q.minute_bars(symbol, T)
+        except Exception:  # noqa: BLE001
+            fresh = []
+        kb2 = krx_bar_from_minutes(fresh)
+        if kb2 is not None and kb2["close_session"] == "CLOSE_AUCTION":
+            write_csv_gz(f, minute_job.FIELDS, fresh)
+            kb = kb2
+        else:
+            t_check.setdefault("no_auction", []).append(symbol)
     if kb is None:
         t_check["no_minute"] += 1
         return bars

@@ -706,3 +706,20 @@ def test_reconcile_separates_incomplete(tmp_path):
     r = reconcile_day(tmp_path, "2026-12-04")
     assert r["totals"]["incomplete_bars"] == {"bars": 1, "price_diff": 1, "volume_diff": 0}
     assert r["totals"]["price_diff"] == 0 and r["match_rate_complete_pct"] == 100.0
+
+
+def test_t_row_no_auction_warns(tmp_path):
+    from stockking_data.store import write_csv_gz
+    class NoAuction(FakeClient):
+        def _call(self, method, path, headers, p):
+            res = super()._call(method, path, headers, p)
+            if headers["tr_id"] == "FHKST03010230":
+                res = {**res, "output2": [r for r in res.get("output2", []) if r["stck_cntg_hour"] < "152000"]}
+            return res
+    rows = [{"date": T.isoformat(), "symbol": "053800", "time": "15:19:00", "open": 1, "high": 1, "low": 1, "close": 173100,
+             "volume": 1, "cum_value": 1}]
+    write_csv_gz(tmp_path / f"data/clean/minute_kr/date={T.isoformat()}/053800.csv.gz", minute_job.FIELDS, rows)
+    m = s02_inputs.build(KisQuotes(NoAuction(), log=lambda *_: None), T, ["053800"], [], tmp_path / "out",
+                         log=lambda *_: None, status_now=True, minute_root=tmp_path / "data")
+    assert m["t_row_check"]["no_auction"] == ["053800"]
+    assert any(w.startswith("T_ROW_NO_AUCTION") for w in m["warnings"])
