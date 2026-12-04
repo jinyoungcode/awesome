@@ -12,6 +12,14 @@
 | 4 | 과최적화 방지 규칙 | 완료 | [EVALUATION.md](EVALUATION.md) §2·§4 |
 | 5 | 리스크관리실 한도 협의 | 협의안 제출, **회신 대기** | [RISK_ALIGNMENT.md](RISK_ALIGNMENT.md) |
 
+## D-057·D-058 후속 — 11회차 (2026-12-02)
+- 실계좌 점검 주문 4건 종목 기준·날짜 계획 [L_TECH_PLAN.md](L_TECH_PLAN.md)
+- 분봉 백테스트 우선순위(D01 → D02 → D03)와 검증 예제 [research/testvectors/](research/testvectors/README.md)
+
+## D-054 국내 데이트레이딩 최우선 — 10회차 (2026-11-30)
+- 공통 규격 [D_COMMON](strategies/D_COMMON.md) + 전략 명세 [D01 시가 범위 돌파](strategies/D01_ORB_KR.md) · [D02 VWAP 눌림 반등](strategies/D02_VWAP_PULLBACK_KR.md) · [D03 갭하락 VWAP 회복](strategies/D03_GAPDOWN_RECLAIM_KR.md)
+- 비용 장벽과 하루 +5% 현실성 [DAYTRADING_COST_AND_TARGET.md](DAYTRADING_COST_AND_TARGET.md)
+
 ## D-048·D-049 후속 — 9회차 (2026-11-27)
 - T0→T1 증액 조건 막힘 해소 수정안 (대표 결정용) [T0_T1_GATE_OPTIONS.md](T0_T1_GATE_OPTIONS.md)
 - S03 가격 기준(신호 tr_close, 주문·장부 원가격) 확정
@@ -78,6 +86,9 @@
 |---|---|---|---|---|---|
 | S01 | 추세 돌파 스윙 (TF-BRK) | 추세추종, 손익비형 | 30% | 3개 / 36조합 | SPEC |
 | S02 | 상승추세 눌림목 반등 (MR-PB) | 단기 평균회귀, 승률형 | 30% | 3개 / 27조합 | SPEC |
+| D01 | 국내 시가 범위 돌파 (ORB) | 데이트레이딩, 돌파 | DK | 3개 / 27조합 | SPEC (D-054 최우선) |
+| D02 | 국내 VWAP 눌림 반등 | 데이트레이딩, 눌림 매수 | DK | 3개 / 27조합 | SPEC (D-054 최우선) |
+| D03 | 국내 갭하락 VWAP 회복 | 데이트레이딩, 평균회귀 | DK | 3개 / 27조합 | SPEC (우선순위 3) |
 | S03 | 국내 ETF 듀얼모멘텀 (ETF-DM) | 자산배분, Core | 40% (D-005 단계 최대 2슬롯) | 1개 / 3조합 | SPEC → **P2 착수** |
 
 ## 다른 팀에 보낸 요청 (2026-11-23)
