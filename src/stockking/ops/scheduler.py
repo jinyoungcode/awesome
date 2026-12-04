@@ -39,7 +39,7 @@ KRX_HOLIDAYS = {date.fromisoformat(d) for d in (
 HOLIDAYS_KNOWN_UNTIL = date(2027, 1, 31)       # 이후 날짜는 휴장일 파일 갱신 필요 경보(평일은 거래일로 본다)
 
 # 늦게 깨어났을 때 그 작업을 하지 않는 시각(절전 해제 뒤 StartWhenAvailable 로 뒤늦게 뜬 경우)
-DEADLINES = {"morning": time(8, 45), "ws": time(15, 30), "cancel": time(15, 25), "close": time(23, 0),
+DEADLINES = {"morning": time(8, 45), "ws": time(15, 30), "intraday_paper": time(15, 0), "cancel": time(15, 25), "close": time(23, 0),
              "evening": time(23, 30)}
 LOCK_STALE_HOURS = 10
 
@@ -147,6 +147,10 @@ def build_plan(job: str, today: date, operator: str = "대표") -> Plan:
         p.steps.append(Step("실시간 시세 기록(주문 없음)",
                             _mod("stockking.ops.ws_record", "--symbols-file", str(syms), "--until", "1540",
                                  "--data-root", str(dd))))
+    elif job == "intraday_paper":
+        # D-064: 모의 단타 러너 — 시세 기록(ws_record 와 같은 원문·분봉)을 겸한다. ws 작업과 동시에 돌리지 않음
+        p.steps.append(Step("장중 러너(모의 단타, 시세 기록 겸함)",
+                            _mod("stockking.ops.intraday_paper", "run", "--until", "1540", "--data-root", str(dd))))
     elif job == "cancel":
         p.steps.append(Step("S02 지정가 잔량 취소(모의)", _mod("stockking.ops.s02_runner", "cancel", "--operator", operator)))
         if not config.LIVE_TRADING_APPROVED:
@@ -185,6 +189,8 @@ def build_plan(job: str, today: date, operator: str = "대표") -> Plan:
                  stop_on_fail=True),
             Step("당일 분봉 적재", collect + ["minute", *k, *pace], cwd=dw),
             Step("실시간 분봉 대조", collect + ["minute-reconcile", "--date", today.isoformat()], cwd=dw),
+            Step(f"단타 후보 ({exec_d})", _mod("stockking.ops.intraday_paper", "prep", "--date", exec_d.isoformat(),
+                                               "--data-root", str(dd))),
             Step("S02 입력 파일", collect + ["s02-inputs", *k, "--out", str(out), *pace], cwd=dw, stop_on_fail=True),
             Step("일봉 점검", collect + audit, cwd=dw),
             Step(f"S02 주문계획 (신호일 {today} → 실행일 {exec_d})",

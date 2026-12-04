@@ -6,7 +6,7 @@
   실행 중인 작업은 멈추지 않습니다(끝나면 다시 뜨지 않음). 기록·장부 파일은 지우지 않습니다.
 #>
 param([switch]$WhatIf)
-$names = 'morning', 'ws', 'cancel', 'close', 'evening' | ForEach-Object { "StockKing_$_" }
+$names = 'morning', 'ws', 'intraday_paper', 'cancel', 'close', 'evening' | ForEach-Object { "StockKing_$_" }
 foreach ($n in $names) {
     $t = Get-ScheduledTask -TaskName $n -TaskPath '\StockKing\' -ErrorAction SilentlyContinue
     if (-not $t) { Write-Host "없음: $n"; continue }

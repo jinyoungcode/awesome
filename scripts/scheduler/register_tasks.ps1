@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-  나는야 주식왕 — 매일 작업 5개를 Windows 작업 스케줄러에 등록 (대표 결정 12/4)
+  나는야 주식왕 — 매일 작업 5개(morning·intraday_paper·cancel·close·evening)를 Windows 작업 스케줄러에 등록 (대표 결정 12/4)
   대표님이 직접 실행(관리자 권한 불필요):
       cd C:\stockking\awesome
       powershell -ExecutionPolicy Bypass -File scripts\scheduler\register_tasks.ps1 -WhatIf   # 미리보기(등록 안 함)
@@ -18,7 +18,7 @@ $RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $runner = Join-Path $PSScriptRoot 'run_task.ps1'
 $jobs = @(
     @{ Name = 'morning'; At = '08:05'; Hours = 1; Desc = '장 전: 코드 갱신·테스트·장부 시작점·시작 점검·연결 점검·S02 제출(모의)' },
-    @{ Name = 'ws';      At = '08:50'; Hours = 8; Desc = '실시간 시세 기록 08:50~15:40 (주문 없음)' },
+    @{ Name = 'intraday_paper'; At = '08:50'; Hours = 8; Desc = '모의 단타 러너 08:50~15:40 (D-064, 시세 기록 겸함, 모의 전용)' },
     @{ Name = 'cancel';  At = '15:15'; Hours = 1; Desc = 'S02 지정가 잔량 취소(모의). live sweep 은 승인 뒤에만' },
     @{ Name = 'close';   At = '15:45'; Hours = 2; Desc = '장 마감: 체결 반영·장부·대사·점검표' },
     @{ Name = 'evening'; At = '18:35'; Hours = 4; Desc = '저녁: 분봉·대조·S02 입력·점검·다음 거래일 계획' }
@@ -45,8 +45,10 @@ foreach ($j in $jobs) {
     $info = Get-ScheduledTaskInfo -TaskName $name -TaskPath '\StockKing\'
     Write-Host ("등록: {0}  평일 {1}  다음 실행 {2}" -f $name, $j.At, $info.NextRunTime)
 }
-# 예전 단일 작업(12/4 안내본)이 있으면 정리 — ws 작업과 겹치지 않게
+# 예전 작업 정리: 12/4 단일 작업, 그리고 시세 기록 전용 ws(intraday_paper 가 기록을 겸하므로 같은 시각 웹소켓 2개 금지)
 if (-not $WhatIf) {
     Unregister-ScheduledTask -TaskName 'StockKing_ws_record' -Confirm:$false -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName 'StockKing_ws' -TaskPath '\StockKing\' -Confirm:$false -ErrorAction SilentlyContinue
+    Write-Host '정리: StockKing_ws(시세 기록 전용) — StockKing_intraday_paper 가 기록을 겸합니다'
     Write-Host '완료. 확인: 작업 스케줄러 > 작업 스케줄러 라이브러리 > StockKing'
 }

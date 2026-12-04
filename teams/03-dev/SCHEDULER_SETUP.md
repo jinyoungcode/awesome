@@ -7,10 +7,10 @@
 | 작업 | 시각 | 하는 일 | 실패 시 |
 |---|---|---|---|
 | `StockKing_morning` | 08:05 | 코드 갱신(`git pull --ff-only`) → 테스트 → 장부 시작점 → 시작 전 점검 → 연결 점검 → S02 제출(오늘 실행할 계획이 있을 때만) | **그 자리에서 중단**(주문 단계까지 가지 않음) |
-| `StockKing_ws` | 08:50 | 실시간 시세 기록 ~15:40 (모의 키, 주문 없음) | 기록 프로그램이 자체 재접속 |
+| `StockKing_intraday_paper` | 08:50 | **모의 단타 러너**(D-064) ~15:40 — 시세 기록을 겸함(원문·분봉 같은 곳). 12/7 부터 `StockKing_ws` 대신 | 러너 오류 시 그날 신규 진입만 중단(fail-closed), 기록은 계속 |
 | `StockKing_cancel` | 15:15 | S02 지정가 잔량 취소(모의). 실전 sweep 은 **승인 뒤에만**(지금은 비활성) | 경보 |
 | `StockKing_close` | 15:45 | 체결 반영 → 장부·잔고 대사 → 주문 대사 → 신호 일치 → 점검표 | 한 단계가 실패해도 나머지 계속 |
-| `StockKing_evening` | 18:35 | 자료 워크트리 갱신 → 당일 분봉 → 실시간 분봉 대조 → S02 입력 → 일봉 점검 → 다음 거래일 계획 | 입력·계획 실패 시 중단(계획 파일 안 바뀜) |
+| `StockKing_evening` | 18:35 | 자료 워크트리 갱신 → 당일 분봉 → 실시간 분봉 대조 → **다음 거래일 단타 후보** → S02 입력 → 일봉 점검 → 다음 거래일 계획 | 입력·계획 실패 시 중단(계획 파일 안 바뀜) |
 
 모든 작업 공통:
 - **휴장일**이면 아무것도 하지 않고 끝납니다. 휴장일 목록은 프로그램에 2027-01-01 까지 들어 있고, 자료팀이 `%USERPROFILE%\stockking-data\calendar\kr_holidays.txt`(한 줄에 `YYYY-MM-DD`)를 두면 그것도 씁니다. 2027-02 부터는 이 파일이 있어야 합니다(없으면 로그에 경고).
@@ -99,3 +99,16 @@ powershell -ExecutionPolicy Bypass -File scripts\scheduler\unregister_tasks.ps1
 - 15:15 모의 잔량 취소는 총괄 목록에 없었지만 기존 모의 일정(paper_day `cancel`)에 있어 넣었습니다. 빼려면 알려 주세요.
 - bars-audit 는 직전 입력 폴더의 bars.csv 와 비교 + 당일 분봉 대조로 돌립니다. 자료팀 기준이 다르면 알려 주세요.
 - 이 PC 의 Windows 에서 실제 등록·실행은 아직 확인 전입니다(이 저장소 테스트는 Linux 에서 실행). 첫 등록 뒤 `-WhatIf` 결과와 저녁 evening 로그를 보내 주세요.
+
+## 8. 12/7 모의 단타 전환 (D-064) — 대표님 다시 등록
+`StockKing_ws`(시세 기록 전용)를 `StockKing_intraday_paper`(모의 단타 + 시세 기록)로 바꿉니다. 같은 앱키로 웹소켓 2개를 동시에 열지 않기 위해서입니다.
+```powershell
+cd C:\stockking\awesome
+& "C:\Program Files\Git\cmd\git.exe" pull
+powershell -ExecutionPolicy Bypass -File scripts\scheduler\register_tasks.ps1 -S4U -WhatIf
+powershell -ExecutionPolicy Bypass -File scripts\scheduler\register_tasks.ps1 -S4U
+```
+▶ `등록: StockKing_intraday_paper 평일 08:50 …` 와 `정리: StockKing_ws …` 가 나오면 됩니다(12/4 에 S4U 로 등록했으므로 `-S4U` 를 꼭 붙여 주세요).
+- 수동으로 ws 만 끄려면: `Disable-ScheduledTask -TaskPath '\StockKing\' -TaskName StockKing_ws`
+- 단타를 멈추고 기록만 하려면: `var\intraday\strategies_enabled.json` 에서 모든 전략을 `false` 로(러너는 기록만 함). 완전히 끄려면 `Disable-ScheduledTask -TaskPath '\StockKing\' -TaskName StockKing_intraday_paper` 후 `Enable-ScheduledTask … StockKing_ws`.
+- 첫날(12/7) 후보 파일이 없으면 러너가 08:50 에 직접 만듭니다(REST 분봉 20일 읽기, 1~2분).

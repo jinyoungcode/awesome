@@ -5,7 +5,7 @@
 #>
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('morning', 'ws', 'cancel', 'close', 'evening')]
+    [ValidateSet('morning', 'ws', 'intraday_paper', 'cancel', 'close', 'evening')]
     [string]$Job,
     [switch]$WhatIf
 )

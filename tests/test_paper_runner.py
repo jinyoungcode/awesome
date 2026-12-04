@@ -1,7 +1,7 @@
 """장중 러너 MVP(D-064) — 가짜 브로커·가짜 시계로 하루 흐름: 관심 종목 → D01 신호 → 진입 → 체결 → 목표/손절/시간 청산,
 fail-closed(예외·재시작·시세 끊김), 슬리피지 기록, 전략 사용 여부(D-066)."""
 import csv
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -205,3 +205,33 @@ def test_live_broker_refused(env):
     env["kis"].is_paper = False
     with pytest.raises(PermissionError):
         env["make"]()
+
+
+def test_prep_candidates_from_rest_minutes(tmp_path):
+    import gzip as gz
+    from stockking.ops import intraday_paper as ip
+    base = tmp_path / "clean" / "minute_kr"
+    for i, d in enumerate(["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"]):
+        for sym, px, val in (("005930", 70000, 9e11), ("000660", 150000, 5e11), ("111111", 1500, 9e11),
+                             ("222222", 5000, 1e9), ("069500", 30000, 1e11), ("229200", 8000, 5e10)):
+            f = base / f"date={d}" / f"{sym}.csv.gz"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            with gz.open(f, "wt", encoding="utf-8") as fh:
+                fh.write("date,symbol,time,open,high,low,close,volume,cum_value\n")
+                fh.write(f"{d},{sym},09:14:00,{px},{px},{px},{px},1,{int(val * 0.1)}\n")
+                fh.write(f"{d},{sym},15:30:00,{px},{px},{px},{px},1,{int(val)}\n")
+    c = ip.build_candidates(tmp_path, date(2026, 12, 7), {"005930": "KOSPI"})
+    s = c["symbols"]
+    assert list(s)[:2] == ["005930", "000660"]                     # 전일 거래대금 순
+    assert "111111" not in s and "222222" not in s                 # 원주가 2,000 미만·거래대금 50억 미만 제외
+    assert s["005930"]["rvol_base"] == int(9e10) and s["005930"]["market"] == "KOSPI"
+    assert s["069500"]["proxy_for"] == "KOSPI" and s["229200"]["proxy_for"] == "KOSDAQ"
+
+
+def test_strategies_enabled_file_default_d01(tmp_path, monkeypatch):
+    from stockking.ops import intraday_paper as ip
+    monkeypatch.setattr(ip, "intraday_dir", lambda: tmp_path)
+    assert ip.load_enabled() == frozenset({"D01"})
+    import json
+    (tmp_path / "strategies_enabled.json").write_text(json.dumps({"D01": False, "D02": True}), encoding="utf-8")
+    assert ip.load_enabled() == frozenset({"D02"})
