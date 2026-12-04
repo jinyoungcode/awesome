@@ -262,3 +262,20 @@ def test_replay_runs_raw_through_runner(tmp_path, monkeypatch):
                                      "msg": "0|H0STCNT0|001|" + "^".join(f)}) + "\n")
     out = ip.replay([raw], date(2026, 12, 4), tmp_path, frozenset({"D01"}), tmp_path / "rp")
     assert out["watch"] == ["012345"] and out["entries"]["D01"] == 1
+
+
+def test_zero_entry_reasons_are_logged(env):
+    """대표PC 12/6: 진입 0건이면 관심 종목별 D01 판정(제외 사유·신호 없음)이 남아야 한다."""
+    bars = env["bars"]
+    cum = 0
+    for k in sorted(bars):                                   # 09:15 이후 거래대금을 줄여 신호 없게(누적도 다시 계산)
+        b = bars[k]
+        v = b.volume if k < "09:15:00" else 1
+        cum += b.close * v
+        bars[k] = feed.Bar(b.open, b.high, b.low, b.close, v, cum)
+    r = env["make"]()
+    run_until(r, env, "11:02")
+    st = events(env, "intraday_d01_status")
+    assert st and st[0]["status"] == "NO_SIGNAL" and st[0]["closes_above_or"] >= 1
+    wl = events(env, "intraday_watchlist")[0]
+    assert wl["screened"][0]["symbol"] == "012345" and "no_data" in wl

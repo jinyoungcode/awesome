@@ -269,22 +269,39 @@ class PaperRunner:
             if sym in ETF_PROXY.values() or sym not in self.watch:
                 continue
             if "D01" in self.enabled:
-                s = self.d01[sym].on_bar(st)
+                d = self.d01[sym]
+                was = d.excluded
+                s = d.on_bar(st)
                 if s:
                     sigs.append(s)
+                if d.excluded and not was:      # 대표PC 12/6 제안: 0건 이유를 남긴다
+                    self.journal.write("intraday_d01_status", symbol=sym, bar=m, status="EXCLUDED", reason=d.excluded,
+                                       or_high=d.or_high, or_low=d.or_low)
             if "D02" in self.enabled:
                 s2 = self.d02days[sym].on_bar(st)
                 if s2:
                     sigs.append(s2)
         if m == "09:14":
             self._select_watch()
+        if m == self.p01.entry_deadline and "D01" in self.enabled:
+            for sym in self.watch:
+                d, st = self.d01[sym], self.days[sym]
+                if d.fired or d.excluded:
+                    continue
+                after = [b for b in st.bars if b.t >= "09:15"]
+                self.journal.write("intraday_d01_status", symbol=sym, bar=m, status="NO_SIGNAL",
+                                   or_high=d.or_high, or_low=d.or_low,
+                                   max_close=max((b.close for b in after), default=None),
+                                   max_value_ratio=round(max((b.val for b in after), default=0) / d.or_avg_value, 2)
+                                   if d.or_avg_value else None,
+                                   closes_above_or=sum(1 for b in after if d.or_high and b.close > d.or_high))
         for s in sorted(sigs, key=lambda x: (-self.rvol.get(x.symbol, 0), x.symbol)):
             self.journal.write("intraday_signal", strategy=s.strategy, symbol=s.symbol, bar=s.bar, close=s.close,
                                vwap=round(s.vwap, 2), info=s.info)
             self._try_entry(s)
 
     def _select_watch(self) -> None:
-        rows = []
+        rows, screened = [], []
         for sym, c in self.cand.items():
             if sym in ETF_PROXY.values():
                 continue
@@ -298,13 +315,19 @@ class PaperRunner:
             op = self.day_open.get(sym) or early[0].open
             gap = op / c["prev_close"] - 1
             self.rvol[sym] = rv
-            if GAP_RANGE[0] <= gap <= GAP_RANGE[1] and rv >= RVOL_MIN:
+            ok = GAP_RANGE[0] <= gap <= GAP_RANGE[1] and rv >= RVOL_MIN
+            screened.append({"symbol": sym, "rvol15": round(rv, 2), "gap": round(gap, 4),
+                             "pass": ok, "why": "" if ok else ("GAP" if rv >= RVOL_MIN else "RVOL")})
+            if ok:
                 rows.append((rv, sym, gap))
         rows.sort(key=lambda r: (-r[0], r[1]))
         if not self.watch:                              # 재시작 시에는 저장된 목록 유지
             self.watch = [s for _, s, _ in rows[:WATCH_N]]
         self.journal.write("intraday_watchlist", watch=self.watch,
-                           detail=[{"symbol": s, "rvol15": round(r, 2), "gap": round(g, 4)} for r, s, g in rows[:WATCH_N]])
+                           detail=[{"symbol": s, "rvol15": round(r, 2), "gap": round(g, 4)} for r, s, g in rows[:WATCH_N]],
+                           screened=sorted(screened, key=lambda x: -x["rvol15"]),
+                           no_data=[s for s in self.cand if s not in ETF_PROXY.values()
+                                    and not any(b.t <= "09:14" for b in self.days[s].bars)])
         self.log(f"관심 종목 {len(self.watch)}개: {', '.join(self.watch)}")
         self._save()
 
