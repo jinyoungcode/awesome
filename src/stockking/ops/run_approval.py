@@ -105,6 +105,26 @@ def first_run_notice(kind: str, path: Path | None = None) -> bool:
     return not any(r["kind"] == kind for r in _load(path)["runs"])
 
 
+def derisk_notice(equity: int, peak_equity: int | None, day: date | None = None, path: Path | None = None) -> str | None:
+    """D-016·D-028 + 리스크실 12/4: 최고점 −15% 는 시작을 막지 않고 사이징 0.5배만. 처음 도달한 날 대표에게 정보 알림 1회.
+    −15% 위로 회복하면 표시를 지워, 다시 내려가면 그날 한 번 더 알린다. 알릴 문구(또는 None)를 돌려준다."""
+    from ..risk.stages import DERISK_MULTIPLIER, size_multiplier
+    st = _load(path)
+    d = (day or date.today()).isoformat()
+    if size_multiplier(equity, peak_equity) == DERISK_MULTIPLIER:
+        if st.get("derisk_since"):
+            return None
+        st["derisk_since"] = d
+        _save(st, path)
+        dd = (peak_equity - equity) / peak_equity
+        return (f"[정보] 실계좌 평가액 {equity:,}원 — 최고점 {peak_equity:,}원 대비 −{dd:.1%}. "
+                f"D-016 에 따라 오늘부터 매매 규모 50% 축소(시작은 계속). 정지 기준은 원금 −20%.")
+    if st.get("derisk_since"):
+        st["derisk_since"] = None
+        _save(st, path)
+    return None
+
+
 @dataclass
 class StartDecision:
     start: bool

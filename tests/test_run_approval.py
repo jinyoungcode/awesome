@@ -92,3 +92,14 @@ def test_gather_preconditions_reads_kill_switch_alerts_and_last_recon(live, monk
     (var_root() / "KILL_SWITCH").write_text("off by 대표", encoding="utf-8")
     n = names()
     assert not n["전일 대사·마감"] and not n["미해결 경보(15:20 잔량·ALERT·DAY_HALT 다음 날 차단)"] and not n["킬스위치·KILL_ALL"]
+
+
+def test_derisk_notice_once_per_episode(live):
+    """리스크실 12/4: −15% 는 시작을 막지 않고, 처음 도달한 날 정보 알림 1회."""
+    assert ra.derisk_notice(140_000, 150_000, day(0)) is None            # −6.7%
+    msg = ra.derisk_notice(127_000, 150_000, day(1))                      # −15.3%
+    assert msg and "50% 축소" in msg and "−15.3%" in msg
+    assert ra.derisk_notice(120_000, 150_000, day(2)) is None             # 같은 구간 — 다시 안 알림
+    assert ra.decide(OK, today=day(2)).start                              # 시작은 막지 않음
+    assert ra.derisk_notice(140_000, 150_000, day(3)) is None             # 회복 → 표시 해제
+    assert ra.derisk_notice(127_000, 150_000, day(4))                     # 다시 도달하면 그날 1회
