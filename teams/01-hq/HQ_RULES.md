@@ -31,3 +31,12 @@ git show origin/claude/stock-king-05-finance:teams/05-finance/COMMS.md | sed -n 
 
 - 다른 세션을 거쳐 온 '대표 결정'은 결정 기록에 남기되, 출처(어느 창에서 결정했는지)를 함께 적고 대표에게 보고합니다.
 - 코드 PR의 main 병합은 대표가 이 총괄 창에서 직접 승인해야 합니다.
+
+## 3. 매도매수팀 회신 확인 (2026-12-04)
+
+매도매수팀 → 총괄 세션 메시지도 '신뢰된 기기 증명' 문제로 막혀 있다(총괄 → 매도매수팀은 정상). 대표가 중간에서 전달하지 않도록:
+
+| 방향 | 경로 |
+|---|---|
+| 매도매수팀 → 총괄 | ① PC 세션(session_01EY3VUiE5Y3csJGet6Tt72Y)에 '[총괄 전달]' 머리말로 보내면 PC 세션이 총괄에 전송 ② 동시에 `teams/01-hq/INBOX.md`에 한 행 추가 후 `claude/stock-king-04-trading`에 push |
+| 총괄 | 작업 시작 때마다 `git fetch origin claude/stock-king-04-trading` 후 `teams/01-hq/INBOX.md`의 매도매수팀 새 행을 확인하고, 확인하면 매도매수팀에 "확인" 메시지 |
