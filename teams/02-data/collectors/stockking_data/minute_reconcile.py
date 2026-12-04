@@ -71,7 +71,7 @@ def reconcile_day(root: Path, day: str, full: bool = False, rt_folder: str = "mi
             if any(int(a[k]) != int(b[k]) for k in PRICE):
                 pdiff.append(t)
                 kd["price_diff"] += 1
-            va, vb = effective_volume(a), effective_volume(b)   # rt는 받은 체결 + 미전송분(missed_volume)
+            va, vb = effective_volume(a), effective_volume(b)   # volume 칸 그대로(rt는 이미 누적 차분, a382bfd)
             if va and abs(vb - va) / va > VOL_TOL:
                 vdiff.append({"time": t, "rest": va, "rt": vb})
                 kd["volume_diff"] += 1

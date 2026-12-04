@@ -18,11 +18,15 @@ INT_FIELDS = ("open", "high", "low", "close", "volume", "cum_value")
 
 
 def effective_volume(r: dict) -> int:
-    """실시간 재집계(rt) 봉의 거래량: 받은 체결 합(volume) + 서버 미전송분(missed_volume, 누적거래량 차분 기준).
-    프로그램팀 48444df 합의(12/3): 전략·백테스트·대조에는 이 값을 쓴다. REST 봉(missed_volume 칸 없음)은 volume 그대로."""
-    v = int(r["volume"])
+    """봉 거래량. **기준: volume 칸이 곧 전략·백테스트·대조용 거래량**(프로그램팀 a382bfd, 12/4 합의).
+    rt 봉의 volume은 이미 누적거래량 차분(받은 체결 + 서버 미전송분)이고, 받은 체결 합 = volume − missed_volume.
+    REST 봉은 volume 그대로. → 여기서 missed_volume을 더하지 않는다(이중 합산 방지)."""
+    return int(r["volume"])
+
+
+def received_volume(r: dict) -> int | None:
     mv = str(r.get("missed_volume", "") or "").strip()
-    return v + int(float(mv)) if mv else v
+    return int(r["volume"]) - int(float(mv)) if mv else None
 
 
 def session_of(t: str) -> str:
@@ -51,8 +55,7 @@ def load_minute(root: Path, symbol: str, start: date, end: date,
             for r in csv.DictReader(fh):
                 row = {**r, **{k: int(r[k]) for k in INT_FIELDS if r.get(k) not in (None, "")}}
                 if str(r.get("missed_volume", "") or "").strip():
-                    row["volume_received"] = row["volume"]
-                    row["volume"] = effective_volume(r)
+                    row["volume_received"] = received_volume(r)
                 row["session"] = session_of(r["time"])
                 cum = row.get("cum_value")
                 if isinstance(cum, int):

@@ -672,5 +672,8 @@ def test_reconcile_uses_missed_volume(tmp_path):
         return {"date": "2026-12-04", "symbol": "005930", "time": "09:00:00", "open": 1, "high": 1, "low": 1, "close": 1,
                 "volume": v, "cum_value": "", "missed_volume": mv, "incomplete": 1 if mv else 0}
     write_csv_gz(tmp_path / "clean/minute_kr/date=2026-12-04/005930.csv.gz", minute_job.FIELDS, [bar(100)])
-    write_csv_gz(tmp_path / "clean/minute_kr_rt/date=2026-12-04/005930.csv.gz", F, [bar(70, 30)])
+    # a382bfd 기준: rt volume = 받은 체결 70 + 미전송 30 = 100 (이미 합산된 값), missed_volume은 참고 칸
+    write_csv_gz(tmp_path / "clean/minute_kr_rt/date=2026-12-04/005930.csv.gz", F, [bar(100, 30)])
     assert reconcile_day(tmp_path, "2026-12-04")["totals"]["volume_diff"] == 0
+    from stockking_data.minute_loader import received_volume
+    assert received_volume({"volume": "100", "missed_volume": "30"}) == 70
