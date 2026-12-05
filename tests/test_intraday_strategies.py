@@ -35,6 +35,7 @@ def test_d01_case1_breakout_after_value_filter():
     st, sigs = run(bars, d)
     assert (d.or_high, d.or_low) == (e["or_high"], e["or_low"])
     assert d.or_avg_value == pytest.approx(e["or_avg_1min_value"])
+    assert d.or_avg_value != pytest.approx(e["or_avg_1min_value_if_0900_included_WRONG"])   # v0.4: 09:00 봉 제외
     assert [s.bar for s in sigs] == [e["signal_bar"]]
     assert sigs[0].vwap == pytest.approx(e["breakout_checks"][1]["vwap"], abs=0.01)
     i = st.idx(e["signal_bar"])

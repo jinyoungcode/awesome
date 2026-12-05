@@ -1,6 +1,6 @@
 """국내 데이트레이딩 신호(D01 ORB, D02 VWAP 눌림) — 장중 러너와 분봉 백테스트가 함께 쓰는 순수 계산 (D-063·D-064).
 
-규칙 근거: teams/04-trading/strategies/D_COMMON.md, D01_ORB_KR.md, D02_VWAP_PULLBACK_KR.md
+규칙 근거: teams/04-trading/strategies/D_COMMON.md, D01_ORB_KR.md(v0.4),  D02_VWAP_PULLBACK_KR.md
 검증: 매매팀 테스트 벡터(tests/data/testvectors, tests/test_intraday_strategies.py)
 
 - 봉 시각은 봉 **시작** 시각(HH:MM). 신호는 봉이 닫힌 뒤 판정, 체결은 다음 봉.
@@ -127,7 +127,9 @@ class D01Day:
                 self.excluded = "OR_INCOMPLETE"
                 return None
             self.or_high, self.or_low = max(x.high for x in orb), min(x.low for x in orb)
-            self.or_avg_value = sum(x.val for x in orb) / len(orb)
+            # D01 v0.4(매매팀 12/6): E4 평균은 09:00 시가 단일가 봉을 뺀 09:01~OR 끝 봉 평균. OR 고저·RVOL15 는 09:00 포함
+            avg_bars = [x for x in orb if x.t > "09:00"]
+            self.or_avg_value = sum(x.val for x in avg_bars) / len(avg_bars)
             rng = self.or_high / self.or_low - 1
             if rng < self.p.min_or_range or rng > self.p.max_or_range:
                 self.excluded = f"OR_RANGE {rng:.3%}"
