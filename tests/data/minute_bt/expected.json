@@ -1,0 +1,70 @@
+{
+  "d01_case1": {
+    "symbol": "TEST01",
+    "prev_close": 10000,
+    "or_minutes": 15,
+    "or_high": 10300,
+    "or_low": 10050,
+    "or_range_pct": 2.488,
+    "or_avg_1min_value": 204442857.14285713,
+    "or_avg_1min_value_if_0900_included_WRONG": 393813333.3333333,
+    "breakout_checks": [
+      {
+        "bar": "09:20",
+        "close": 10310,
+        "value": 154650000,
+        "need_value": 306664285.71428573,
+        "vwap": 10183.61,
+        "signal": false
+      },
+      {
+        "bar": "09:32",
+        "close": 10350,
+        "value": 465750000,
+        "need_value": 306664285.71428573,
+        "vwap": 10201.5,
+        "signal": true
+      }
+    ],
+    "signal_bar": "09:32",
+    "entry_bar": "09:33",
+    "backtest_fill_before_slippage": 10360,
+    "backtest_fill_after_slippage_KOSPI_0.10pct": 10370.36,
+    "init_stop_on_raw_fill": 10152.8,
+    "R": 207.2,
+    "target_2R_tick_ceil": 10780,
+    "note": "E4 평균은 09:01~09:14 봉(09:00 시가 단일가 봉 제외). 09:00을 넣으면 평균이 커져 09:32 신호가 사라짐(틀린 구현 판별용). 09:20 봉은 종가 10,310 > OR_high 이지만 거래대금 부족으로 신호 아님. 첫 신호는 09:32 → 09:33 시가 체결."
+  },
+  "d01_case2": {
+    "symbol": "TEST02",
+    "or_high": 20100,
+    "or_low": 19950,
+    "or_range_pct": 0.752,
+    "signal_bar": null,
+    "reason": "OR 폭 0.752% < min_or_range 1% → 그날 D01 대상 제외"
+  },
+  "d02_case1": {
+    "symbol": "TEST03",
+    "prev_close": 20000,
+    "up_threshold": 0.03,
+    "signals": [
+      {
+        "bar": "10:39",
+        "close": 21050,
+        "vwap": 20768.9,
+        "prev_high": 21000
+      }
+    ],
+    "first_signal": {
+      "bar": "10:39",
+      "close": 21050,
+      "vwap": 20768.9,
+      "prev_high": 21000
+    },
+    "entry": "지정가 L = 신호 봉 종가, 5분 유지. 10:40 봉 저가가 L보다 1틱 이상 낮으면 L로 체결",
+    "stop_rule": "max(VWAP_신호시점 × (1 − 0.010), entry × (1 − 0.025))",
+    "entry_limit": 21050,
+    "filled_on_1040": true,
+    "init_stop": 20561.21
+  }
+}
